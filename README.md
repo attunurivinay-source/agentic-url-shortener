@@ -1,0 +1,114 @@
+# Agentic Software Engineering System — URL Shortener
+
+Take-home assignment (Charles Schwab, via Randstad Digital / RITS): build a
+working URL shortener prototype **plus** an agentic SDLC orchestration layer
+that builds it — requirement → design → implementation → testing →
+documentation → release readiness — with human approval checkpoints,
+bounded retries / rollback / safe-stop, policy guardrails, and audit-grade
+observability.
+
+## What is in this repo
+
+| Piece | Where | What it is |
+|---|---|---|
+| URL shortener service | `shortener/` | Spring Boot 3.2 / Java 17, H2 file DB. `POST /api/shorten`, `GET /{code}` → 302, `GET /api/analytics/{code}`, `GET /api/urls`, `GET /api/health`. Custom aliases, 30-day (configurable) expiry, click analytics, SSRF guard. |
+| MCP layer | `mcp-server/` | Python FastMCP (stdio) server exposing the service as tools: `create_short_url`, `resolve_url`, `get_analytics`, `health_check`, `run_tests`. The agent calls the service **only** through these tools. |
+| Agent orchestration | `orchestrator/` | Python + LangGraph state machine: Requirement → Design → Implement → Test → Document → Release, over an explicit task dependency graph with entry/exit gates, parallel verification, human-in-the-loop approvals, re-planning with rollback, and metrics (success rate, retries, rollbacks, MTTR, latency). |
+| Scenarios | `scenarios/` | Three runnable demos (greenfield, brownfield, ambiguous) with stored change plans and verification against the expected end state. |
+| Architecture | `ARCHITECTURE.md` | Components, orchestration model, control flow, key decisions. |
+
+## Quick start
+
+Prerequisites: Java 17+, Maven 3.9+, Python 3.11+.
+
+```bash
+# 1. Python environment
+python3 -m venv .venv && .venv/bin/pip install -r orchestrator/requirements.txt \
+    -r mcp-server/requirements.txt pytest httpx
+
+# 2. Shortener service (terminal 1)
+cd shortener && mvn spring-boot:run
+#    -> http://localhost:8080/api/health  {"status":"UP"}
+
+# 3. Tests
+cd shortener && mvn test            # Java unit + integration tests
+.venv/bin/python -m pytest tests/ -q   # Python unit + MCP protocol tests
+```
+
+## Run the three scenarios end-to-end
+
+Each scenario runs the full agent lifecycle in a scratch directory and
+verifies the result against the expected end state:
+
+```bash
+.venv/bin/python scenarios/run_scenario.py greenfield    # build from scratch
+.venv/bin/python scenarios/run_scenario.py brownfield    # add 30-day expiry
+.venv/bin/python scenarios/run_scenario.py ambiguous     # "make links better"
+```
+
+Artifacts land in `scenarios/output/<name>/run/` (`SUMMARY.md`, `DESIGN.md`,
+`metrics.json`, `audit.jsonl`, `service.log`). Add `--interactive` for real
+human approval gates instead of auto-approve; add `--keep` to keep the
+scratch work dir.
+
+## Run the orchestrator directly
+
+```bash
+.venv/bin/python -m orchestrator.run --scenario brownfield \
+    --work-dir /tmp/scratch-brownfield --port 8082 --auto-approve
+```
+
+## LLM (optional, recommended)
+
+Without an API key the agent runs **deterministic change plans** (stored
+patches / reference implementation) and the full lifecycle still works —
+every run logs that the fallback is active. With a key, the Implement stage
+asks the model to generate the change and validates it (bounded retries,
+stored patch as fallback):
+
+```bash
+export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY=...
+# optional: export LLM_MODEL=claude-sonnet-4-20250514
+```
+
+Keys come only from the environment. Nothing in this repo contains, or
+ever writes, a credential.
+
+## API reference
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/shorten` | Body: `{"originalUrl", "customAlias"? (3–32 chars), "ttlDays"? (1–365)}` → 201 with `code`, `shortUrl`, `expiresAt` |
+| GET | `/{code}` | 302 to the original URL; 404 unknown; 410 expired |
+| GET | `/api/analytics/{code}` | `totalClicks`, `recentClicks` (top 10), `expiresAt` |
+| GET | `/api/urls` | List all links |
+| GET | `/api/health` | `{"status":"UP"}` |
+
+## Repo history
+
+The git history tells the story in three commits: `greenfield` (v1 service),
+`brownfield` (+ 30-day expiry), `final` (+ click analytics). Tags
+`base-greenfield`, `base-brownfield`, `base-ambiguous` mark each scenario's
+starting state; the scenario runner verifies against the matching output tag.
+
+Intended remote (not yet pushed): `attunurivinay-source` on GitHub —
+push only when Vinay says so.
+
+## Limitations (honest)
+
+- Prototype scope: single-instance H2 store, no auth, no rate limiting, no
+  background expiry sweeper (expiry is checked on read).
+- Without an LLM key the agent applies deterministic change plans; the
+  orchestration (gates, retries, rollback, audit, metrics) is fully live
+  either way.
+- The MCP `run_tests` tool shells out to `mvn test` locally — fine for a
+  prototype, not a production pattern.
+
+## Build note (this VM)
+
+The sandbox egress proxy resolves to IPv6 first, and Java's IPv6 path to it
+resets connections. `shortener/.mvn/maven.config` forces IPv4
+(`-Djava.net.preferIPv4Stack=true`) so `mvn test` works here; the flag is
+harmless on a normal network. If Maven cannot reach Central, check that
+`~/.m2/settings.xml` carries the egress proxy (host `hatch-egress-proxy`,
+port `3128`).
