@@ -47,7 +47,9 @@ verifies the result against the expected end state:
 ```
 
 Artifacts land in `scenarios/output/<name>/run/` (`SUMMARY.md`, `DESIGN.md`,
-`metrics.json`, `audit.jsonl`, `service.log`). Add `--interactive` for real
+`metrics.json`, `audit.jsonl`, `service.log`). The verified outputs from
+the Dec 2 runs are checked in under `scenarios/output/`, so the results
+are reviewable without re-running. Add `--interactive` for real
 human approval gates instead of auto-approve; add `--keep` to keep the
 scratch work dir.
 
@@ -107,8 +109,7 @@ The git history tells the story in three commits: `greenfield` (v1 service),
 `base-greenfield`, `base-brownfield`, `base-ambiguous` mark each scenario's
 starting state; the scenario runner verifies against the matching output tag.
 
-Intended remote (not yet pushed): `attunurivinay-source` on GitHub —
-push only when Vinay says so.
+Remote: https://github.com/attunurivinay-source/agentic-url-shortener (public).
 
 ## Limitations (honest)
 

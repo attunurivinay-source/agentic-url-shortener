@@ -1,0 +1,17 @@
+{"ts": 1796243584.0333192, "stage": "requirement", "event": "started", "detail": "raw: 'Build a URL shortener service from scratch with core APIs (create a short link, redirect to the original URL, list links), reliability features (URL validation, collision-safe short codes, custom aliases), and unit + integration tests. It must be runnable end-to-end.'"}
+{"ts": 1796243584.0333214, "stage": "requirement", "event": "ambiguities", "detail": "0 found"}
+{"ts": 1796243584.0333226, "stage": "requirement", "event": "normalized", "detail": "Build a URL shortener service from scratch with core APIs (create a short link, redirect to the original URL, list links), reliability features (URL validation, collision-safe short codes, custom aliases), and unit + integration tests. It must be runnable end-to-end."}
+{"ts": 1796243584.0333276, "stage": "requirement", "event": "task-graph", "detail": "order: ['req-analysis', 'design-api', 'implement-service', 'implement-tests', 'verify-build', 'write-docs', 'release-check']"}
+{"ts": 1796243584.0333285, "stage": "requirement", "event": "exit-gate-passed", "detail": "normalized requirement + task graph ready"}
+{"ts": 1796243584.0345805, "stage": "design", "event": "started", "detail": "5 components"}
+{"ts": 1796243584.0345812, "stage": "design", "event": "exit-gate-passed", "detail": "design reviewed; no secrets; decisions recorded"}
+{"ts": 1796243584.0353112, "stage": "approval", "event": "auto-approved: apply-change-plan", "detail": "demo mode \u2014 recorded, not silent"}
+{"ts": 1796243584.0370731, "stage": "implement", "event": "started", "detail": "change plan kind=materialize"}
+{"ts": 1796243584.082676, "stage": "implement", "event": "materialized", "detail": "reference implementation from greenfield-output"}
+{"ts": 1796243584.082708, "stage": "implement", "event": "exit-gate-passed", "detail": "change applied; files snapshotted for rollback"}
+{"ts": 1796243584.0850222, "stage": "test", "event": "started", "detail": "parallel: mvn test + live smoke via MCP"}
+{"ts": 1796243630.2593603, "stage": "test", "event": "attempt-1", "detail": "attempt 1: mvn test ok=True, smoke ok=True (smoke OK (code=demo-greenfield-10ae8e1a-0-1))"}
+{"ts": 1796243630.2593987, "stage": "test", "event": "exit-gate-passed", "detail": "suite green + live smoke OK"}
+{"ts": 1796243630.3087578, "stage": "document", "event": "written", "detail": "SUMMARY.md + DESIGN.md"}
+{"ts": 1796243630.3098304, "stage": "approval", "event": "auto-approved: mark-release-ready", "detail": "demo mode \u2014 recorded, not silent"}
+{"ts": 1796243630.3111944, "stage": "release", "event": "completed", "detail": "checklist green: {'tests passed': True, 'design documented': True, 'approvals recorded': True, 'no unresolved ambiguities': True}"}

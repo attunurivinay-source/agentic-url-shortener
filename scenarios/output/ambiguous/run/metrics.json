@@ -1,0 +1,21 @@
+{
+  "end_to_end_latency_seconds": 50.888,
+  "success_rate": 1.0,
+  "stages_attempted": 6,
+  "stages_passed": 6,
+  "stage_durations_seconds": {
+    "requirement": 0.0,
+    "design": 0.0,
+    "implement": 0.017,
+    "test": 49.046,
+    "document": 0.001,
+    "release": 0.0
+  },
+  "tool_calls": 4,
+  "tool_failures": 0,
+  "retries": 0,
+  "rollbacks": 0,
+  "replans": 0,
+  "approvals": 2,
+  "mttr_seconds": null
+}

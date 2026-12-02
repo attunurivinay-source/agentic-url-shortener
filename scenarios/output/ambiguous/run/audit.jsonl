@@ -1,0 +1,17 @@
+{"ts": 1796242385.3972144, "stage": "requirement", "event": "started", "detail": "raw: 'Make links better.'"}
+{"ts": 1796242385.3972173, "stage": "requirement", "event": "ambiguities", "detail": "2 found"}
+{"ts": 1796242385.3972182, "stage": "requirement", "event": "normalized", "detail": "Add click analytics to the URL shortener: every redirect records a click event (timestamp, user agent, referrer \u2014 no IP address) and GET /api/analytics/{code} returns total clicks plus the 10 most recent clicks."}
+{"ts": 1796242385.3972247, "stage": "requirement", "event": "task-graph", "detail": "order: ['clarify', 'normalize', 'design-analytics', 'implement-analytics', 'verify-analytics', 'write-docs', 'release-check']"}
+{"ts": 1796242385.397226, "stage": "requirement", "event": "exit-gate-passed", "detail": "normalized requirement + task graph ready"}
+{"ts": 1796242385.3988826, "stage": "design", "event": "started", "detail": "3 components"}
+{"ts": 1796242385.3988838, "stage": "design", "event": "exit-gate-passed", "detail": "design reviewed; no secrets; decisions recorded"}
+{"ts": 1796242385.3999386, "stage": "approval", "event": "auto-approved: apply-change-plan", "detail": "demo mode \u2014 recorded, not silent"}
+{"ts": 1796242385.405586, "stage": "implement", "event": "started", "detail": "change plan kind=patch"}
+{"ts": 1796242385.4185612, "stage": "implement", "event": "patch-applied", "detail": "stored patch: 8 files"}
+{"ts": 1796242385.41858, "stage": "implement", "event": "exit-gate-passed", "detail": "change applied; files snapshotted for rollback"}
+{"ts": 1796242385.4200532, "stage": "test", "event": "started", "detail": "parallel: mvn test + live smoke via MCP"}
+{"ts": 1796242434.465632, "stage": "test", "event": "attempt-1", "detail": "attempt 1: mvn test ok=True, smoke ok=True (smoke OK (code=demo-ambiguous-eb6e2c4a-0-1))"}
+{"ts": 1796242434.4656608, "stage": "test", "event": "exit-gate-passed", "detail": "suite green + live smoke OK"}
+{"ts": 1796242434.4684982, "stage": "document", "event": "written", "detail": "SUMMARY.md + DESIGN.md"}
+{"ts": 1796242434.4694223, "stage": "approval", "event": "auto-approved: mark-release-ready", "detail": "demo mode \u2014 recorded, not silent"}
+{"ts": 1796242434.470509, "stage": "release", "event": "completed", "detail": "checklist green: {'tests passed': True, 'design documented': True, 'approvals recorded': True, 'no unresolved ambiguities': True}"}

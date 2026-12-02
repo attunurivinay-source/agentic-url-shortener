@@ -1,0 +1,99 @@
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::                (v3.2.5)
+
+2026-12-02T20:02:10.546Z  INFO 3308 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : Starting ShortenerApplication v0.1.0 using Java 17.0.21.1 with PID 3308 (/home/hatch/workspace/schwab-assignment/scenarios/output/greenfield/work/shortener/target/url-shortener-0.1.0.jar started by root in /home/hatch/workspace/schwab-assignment/scenarios/output/greenfield/work/shortener)
+2026-12-02T20:02:10.553Z  INFO 3308 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : No active profile set, falling back to 1 default profile: "default"
+2026-12-02T20:02:12.757Z  INFO 3308 --- [url-shortener] [           main] .s.d.r.c.RepositoryConfigurationDelegate : Bootstrapping Spring Data JPA repositories in DEFAULT mode.
+2026-12-02T20:02:12.884Z  INFO 3308 --- [url-shortener] [           main] .s.d.r.c.RepositoryConfigurationDelegate : Finished Spring Data repository scanning in 117 ms. Found 1 JPA repository interface.
+2026-12-02T20:02:14.288Z  INFO 3308 --- [url-shortener] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat initialized with port 8081 (http)
+2026-12-02T20:02:14.309Z  INFO 3308 --- [url-shortener] [           main] o.apache.catalina.core.StandardService   : Starting service [Tomcat]
+2026-12-02T20:02:14.310Z  INFO 3308 --- [url-shortener] [           main] o.apache.catalina.core.StandardEngine    : Starting Servlet engine: [Apache Tomcat/10.1.20]
+2026-12-02T20:02:14.378Z  INFO 3308 --- [url-shortener] [           main] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring embedded WebApplicationContext
+2026-12-02T20:02:14.380Z  INFO 3308 --- [url-shortener] [           main] w.s.c.ServletWebServerApplicationContext : Root WebApplicationContext: initialization completed in 3593 ms
+2026-12-02T20:02:14.705Z  INFO 3308 --- [url-shortener] [           main] o.hibernate.jpa.internal.util.LogHelper  : HHH000204: Processing PersistenceUnitInfo [name: default]
+2026-12-02T20:02:14.847Z  INFO 3308 --- [url-shortener] [           main] org.hibernate.Version                    : HHH000412: Hibernate ORM core version 6.4.4.Final
+2026-12-02T20:02:14.887Z  INFO 3308 --- [url-shortener] [           main] o.h.c.internal.RegionFactoryInitiator    : HHH000026: Second-level cache disabled
+2026-12-02T20:02:15.456Z  INFO 3308 --- [url-shortener] [           main] o.s.o.j.p.SpringPersistenceUnitInfo      : No LoadTimeWeaver setup: ignoring JPA class transformer
+2026-12-02T20:02:15.486Z  INFO 3308 --- [url-shortener] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-12-02T20:02:15.882Z  INFO 3308 --- [url-shortener] [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection conn0: url=jdbc:h2:file:./data/shortener user=SA
+2026-12-02T20:02:15.884Z  INFO 3308 --- [url-shortener] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-12-02T20:02:17.438Z  INFO 3308 --- [url-shortener] [           main] o.h.e.t.j.p.i.JtaPlatformInitiator       : HHH000489: No JTA platform available (set 'hibernate.transaction.jta.platform' to enable JTA platform integration)
+2026-12-02T20:02:17.543Z  INFO 3308 --- [url-shortener] [           main] j.LocalContainerEntityManagerFactoryBean : Initialized JPA EntityManagerFactory for persistence unit 'default'
+2026-12-02T20:02:18.274Z  WARN 3308 --- [url-shortener] [           main] JpaBaseConfiguration$JpaWebConfiguration : spring.jpa.open-in-view is enabled by default. Therefore, database queries may be performed during view rendering. Explicitly configure spring.jpa.open-in-view to disable this warning
+2026-12-02T20:02:18.887Z  INFO 3308 --- [url-shortener] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 8081 (http) with context path ''
+2026-12-02T20:02:18.952Z  INFO 3308 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : Started ShortenerApplication in 9.34 seconds (process running for 10.374)
+2026-12-02T20:02:19.448Z  INFO 3308 --- [url-shortener] [nio-8081-exec-2] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring DispatcherServlet 'dispatcherServlet'
+2026-12-02T20:02:19.449Z  INFO 3308 --- [url-shortener] [nio-8081-exec-2] o.s.web.servlet.DispatcherServlet        : Initializing Servlet 'dispatcherServlet'
+2026-12-02T20:02:19.453Z  INFO 3308 --- [url-shortener] [nio-8081-exec-2] o.s.web.servlet.DispatcherServlet        : Completed initialization in 4 ms
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::                (v3.2.5)
+
+2026-12-02T20:14:24.462Z  INFO 7713 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : Starting ShortenerApplication v0.1.0 using Java 17.0.21.1 with PID 7713 (/home/hatch/workspace/schwab-assignment/scenarios/output/greenfield/work/shortener/target/url-shortener-0.1.0.jar started by root in /home/hatch/workspace/schwab-assignment/scenarios/output/greenfield/work/shortener)
+2026-12-02T20:14:24.468Z  INFO 7713 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : No active profile set, falling back to 1 default profile: "default"
+2026-12-02T20:14:27.341Z  INFO 7713 --- [url-shortener] [           main] .s.d.r.c.RepositoryConfigurationDelegate : Bootstrapping Spring Data JPA repositories in DEFAULT mode.
+2026-12-02T20:14:27.558Z  INFO 7713 --- [url-shortener] [           main] .s.d.r.c.RepositoryConfigurationDelegate : Finished Spring Data repository scanning in 206 ms. Found 1 JPA repository interface.
+2026-12-02T20:14:28.783Z  INFO 7713 --- [url-shortener] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat initialized with port 8081 (http)
+2026-12-02T20:14:28.848Z  INFO 7713 --- [url-shortener] [           main] o.apache.catalina.core.StandardService   : Starting service [Tomcat]
+2026-12-02T20:14:28.848Z  INFO 7713 --- [url-shortener] [           main] o.apache.catalina.core.StandardEngine    : Starting Servlet engine: [Apache Tomcat/10.1.20]
+2026-12-02T20:14:28.942Z  INFO 7713 --- [url-shortener] [           main] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring embedded WebApplicationContext
+2026-12-02T20:14:28.944Z  INFO 7713 --- [url-shortener] [           main] w.s.c.ServletWebServerApplicationContext : Root WebApplicationContext: initialization completed in 4089 ms
+2026-12-02T20:14:29.345Z  INFO 7713 --- [url-shortener] [           main] o.hibernate.jpa.internal.util.LogHelper  : HHH000204: Processing PersistenceUnitInfo [name: default]
+2026-12-02T20:14:29.459Z  INFO 7713 --- [url-shortener] [           main] org.hibernate.Version                    : HHH000412: Hibernate ORM core version 6.4.4.Final
+2026-12-02T20:14:29.556Z  INFO 7713 --- [url-shortener] [           main] o.h.c.internal.RegionFactoryInitiator    : HHH000026: Second-level cache disabled
+2026-12-02T20:14:30.144Z  INFO 7713 --- [url-shortener] [           main] o.s.o.j.p.SpringPersistenceUnitInfo      : No LoadTimeWeaver setup: ignoring JPA class transformer
+2026-12-02T20:14:30.242Z  INFO 7713 --- [url-shortener] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-12-02T20:14:30.777Z  INFO 7713 --- [url-shortener] [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection conn0: url=jdbc:h2:file:./data/shortener user=SA
+2026-12-02T20:14:30.779Z  INFO 7713 --- [url-shortener] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-12-02T20:14:32.078Z  INFO 7713 --- [url-shortener] [           main] o.h.e.t.j.p.i.JtaPlatformInitiator       : HHH000489: No JTA platform available (set 'hibernate.transaction.jta.platform' to enable JTA platform integration)
+2026-12-02T20:14:32.152Z  INFO 7713 --- [url-shortener] [           main] j.LocalContainerEntityManagerFactoryBean : Initialized JPA EntityManagerFactory for persistence unit 'default'
+2026-12-02T20:14:33.167Z  WARN 7713 --- [url-shortener] [           main] JpaBaseConfiguration$JpaWebConfiguration : spring.jpa.open-in-view is enabled by default. Therefore, database queries may be performed during view rendering. Explicitly configure spring.jpa.open-in-view to disable this warning
+2026-12-02T20:14:34.044Z  INFO 7713 --- [url-shortener] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 8081 (http) with context path ''
+2026-12-02T20:14:34.071Z  INFO 7713 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : Started ShortenerApplication in 11.003 seconds (process running for 12.18)
+2026-12-02T20:14:34.250Z  INFO 7713 --- [url-shortener] [nio-8081-exec-1] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring DispatcherServlet 'dispatcherServlet'
+2026-12-02T20:14:34.251Z  INFO 7713 --- [url-shortener] [nio-8081-exec-1] o.s.web.servlet.DispatcherServlet        : Initializing Servlet 'dispatcherServlet'
+2026-12-02T20:14:34.252Z  INFO 7713 --- [url-shortener] [nio-8081-exec-1] o.s.web.servlet.DispatcherServlet        : Completed initialization in 1 ms
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::                (v3.2.5)
+
+2026-12-02T20:33:17.140Z  INFO 9648 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : Starting ShortenerApplication v0.1.0 using Java 17.0.21.1 with PID 9648 (/home/hatch/workspace/schwab-assignment/scenarios/output/greenfield/work/shortener/target/url-shortener-0.1.0.jar started by root in /home/hatch/workspace/schwab-assignment/scenarios/output/greenfield/work/shortener)
+2026-12-02T20:33:17.148Z  INFO 9648 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : No active profile set, falling back to 1 default profile: "default"
+2026-12-02T20:33:20.171Z  INFO 9648 --- [url-shortener] [           main] .s.d.r.c.RepositoryConfigurationDelegate : Bootstrapping Spring Data JPA repositories in DEFAULT mode.
+2026-12-02T20:33:20.357Z  INFO 9648 --- [url-shortener] [           main] .s.d.r.c.RepositoryConfigurationDelegate : Finished Spring Data repository scanning in 175 ms. Found 1 JPA repository interface.
+2026-12-02T20:33:22.043Z  INFO 9648 --- [url-shortener] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat initialized with port 8081 (http)
+2026-12-02T20:33:22.062Z  INFO 9648 --- [url-shortener] [           main] o.apache.catalina.core.StandardService   : Starting service [Tomcat]
+2026-12-02T20:33:22.062Z  INFO 9648 --- [url-shortener] [           main] o.apache.catalina.core.StandardEngine    : Starting Servlet engine: [Apache Tomcat/10.1.20]
+2026-12-02T20:33:22.145Z  INFO 9648 --- [url-shortener] [           main] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring embedded WebApplicationContext
+2026-12-02T20:33:22.147Z  INFO 9648 --- [url-shortener] [           main] w.s.c.ServletWebServerApplicationContext : Root WebApplicationContext: initialization completed in 4588 ms
+2026-12-02T20:33:22.466Z  INFO 9648 --- [url-shortener] [           main] o.hibernate.jpa.internal.util.LogHelper  : HHH000204: Processing PersistenceUnitInfo [name: default]
+2026-12-02T20:33:22.581Z  INFO 9648 --- [url-shortener] [           main] org.hibernate.Version                    : HHH000412: Hibernate ORM core version 6.4.4.Final
+2026-12-02T20:33:22.738Z  INFO 9648 --- [url-shortener] [           main] o.h.c.internal.RegionFactoryInitiator    : HHH000026: Second-level cache disabled
+2026-12-02T20:33:23.344Z  INFO 9648 --- [url-shortener] [           main] o.s.o.j.p.SpringPersistenceUnitInfo      : No LoadTimeWeaver setup: ignoring JPA class transformer
+2026-12-02T20:33:23.458Z  INFO 9648 --- [url-shortener] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-12-02T20:33:24.079Z  INFO 9648 --- [url-shortener] [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection conn0: url=jdbc:h2:file:./data/shortener user=SA
+2026-12-02T20:33:24.081Z  INFO 9648 --- [url-shortener] [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-12-02T20:33:26.024Z  INFO 9648 --- [url-shortener] [           main] o.h.e.t.j.p.i.JtaPlatformInitiator       : HHH000489: No JTA platform available (set 'hibernate.transaction.jta.platform' to enable JTA platform integration)
+2026-12-02T20:33:26.118Z  INFO 9648 --- [url-shortener] [           main] j.LocalContainerEntityManagerFactoryBean : Initialized JPA EntityManagerFactory for persistence unit 'default'
+2026-12-02T20:33:27.053Z  WARN 9648 --- [url-shortener] [           main] JpaBaseConfiguration$JpaWebConfiguration : spring.jpa.open-in-view is enabled by default. Therefore, database queries may be performed during view rendering. Explicitly configure spring.jpa.open-in-view to disable this warning
+2026-12-02T20:33:28.167Z  INFO 9648 --- [url-shortener] [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 8081 (http) with context path ''
+2026-12-02T20:33:28.274Z  INFO 9648 --- [url-shortener] [           main] c.schwab.shortener.ShortenerApplication  : Started ShortenerApplication in 12.674 seconds (process running for 14.273)
+2026-12-02T20:33:28.468Z  INFO 9648 --- [url-shortener] [nio-8081-exec-1] o.a.c.c.C.[Tomcat].[localhost].[/]       : Initializing Spring DispatcherServlet 'dispatcherServlet'
+2026-12-02T20:33:28.469Z  INFO 9648 --- [url-shortener] [nio-8081-exec-1] o.s.web.servlet.DispatcherServlet        : Initializing Servlet 'dispatcherServlet'
+2026-12-02T20:33:28.471Z  INFO 9648 --- [url-shortener] [nio-8081-exec-1] o.s.web.servlet.DispatcherServlet        : Completed initialization in 1 ms
