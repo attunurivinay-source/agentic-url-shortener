@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Run one assignment scenario end-to-end in a scratch directory.
+
+Steps:
+  1. Materialise the scenario's base state into scenarios/output/<name>/work
+     (``git archive <base_ref>`` — the repo history holds one commit per
+     scenario output, so the base is always a real, reviewed state).
+  2. Run the orchestrator CLI against that work dir (auto-approve by
+     default; pass --interactive for real human gates).
+  3. Verify the end state matches the scenario's verify ref exactly
+     (``git archive <verify_ref> shortener`` vs the work dir).
+
+Usage (from the repo root):
+    .venv/bin/python scenarios/run_scenario.py brownfield
+    .venv/bin/python scenarios/run_scenario.py ambiguous --interactive
+    .venv/bin/python scenarios/run_scenario.py greenfield --keep
+"""
+
+import argparse
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "orchestrator"))
+
+from orchestrator.scenarios import SCENARIOS  # noqa: E402
+
+
+def _run(cmd, **kwargs):
+    print("+", " ".join(str(c) for c in cmd))
+    return subprocess.run(cmd, **kwargs)
+
+
+def _git_archive(ref: str, dest: Path, paths: list[str] | None = None) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    cmd = ["git", "-C", str(REPO_ROOT), "archive", ref]
+    if paths:
+        cmd += ["--"] + paths
+    proc = subprocess.run(cmd, capture_output=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"git archive {ref} failed: "
+                           f"{proc.stderr.decode(errors='replace')[:500]}")
+    import io
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
+        tar.extractall(path=dest)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run one assignment scenario")
+    parser.add_argument("scenario", choices=list(SCENARIOS))
+    parser.add_argument("--interactive", action="store_true",
+                        help="real human approval gates instead of auto-approve")
+    parser.add_argument("--keep", action="store_true",
+                        help="keep the scratch work dir afterwards")
+    args = parser.parse_args()
+
+    scenario = SCENARIOS[args.scenario]
+    out_dir = REPO_ROOT / "scenarios" / "output" / args.scenario
+    work_dir = out_dir / "work"
+    run_dir = out_dir / "run"
+    verify_dir = out_dir / "verify"
+
+    print(f"=== scenario: {args.scenario} — {scenario['title']} ===")
+    for d in (work_dir, verify_dir):
+        if d.exists():
+            subprocess.run(["rm", "-rf", str(d)])
+    _git_archive(scenario["base_ref"], work_dir)
+    _git_archive(scenario["verify_ref"], verify_dir, ["shortener"])
+
+    cmd = [sys.executable, "-m", "orchestrator.run",
+           "--scenario", args.scenario,
+           "--work-dir", str(work_dir),
+           "--port", str(scenario["port"]),
+           "--run-dir", str(run_dir),
+           "--repo-root", str(REPO_ROOT)]
+    if not args.interactive:
+        cmd.append("--auto-approve")
+    env = {"PYTHONPATH": str(REPO_ROOT / "orchestrator")}
+    import os
+    full_env = dict(os.environ, **env)
+    result = _run(cmd, cwd=str(REPO_ROOT), env=full_env)
+
+    # Verify: the work dir's shortener must match the verify ref exactly.
+    diff = subprocess.run(
+        ["diff", "-r", "--exclude=data", "--exclude=target",
+         str(work_dir / "shortener"), str(verify_dir / "shortener")],
+        capture_output=True, text=True)
+    if diff.returncode == 0:
+        print("VERIFY OK: work-dir shortener matches the expected end state")
+    else:
+        print("VERIFY FAILED: work-dir shortener differs from expected end state")
+        print(diff.stdout[:3000])
+        return 1
+
+    if not args.keep:
+        subprocess.run(["rm", "-rf", str(work_dir), str(verify_dir)])
+    print(f"artifacts: {run_dir}")
+    return result.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
