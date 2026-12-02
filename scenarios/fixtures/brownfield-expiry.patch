@@ -1,7 +1,8 @@
 diff --git a/shortener/src/main/java/com/schwab/shortener/model/ShortUrl.java b/shortener/src/main/java/com/schwab/shortener/model/ShortUrl.java
+index 05cd38f..b036960 100644
 --- a/shortener/src/main/java/com/schwab/shortener/model/ShortUrl.java
 +++ b/shortener/src/main/java/com/schwab/shortener/model/ShortUrl.java
-@@ -10,7 +10,8 @@
+@@ -10,7 +10,8 @@ import java.time.Instant;
  
  /**
   * A shortened URL mapping. {@code code} is the short token that appears in the
@@ -11,7 +12,7 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/model/ShortUrl.java b/
   */
  @Entity
  @Table(name = "short_urls")
-@@ -29,14 +30,25 @@
+@@ -29,14 +30,25 @@ public class ShortUrl {
      @Column(nullable = false)
      private Instant createdAt;
  
@@ -38,7 +39,7 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/model/ShortUrl.java b/
      }
  
      public Long getId() { return id; }
-@@ -46,4 +58,8 @@
+@@ -46,4 +58,8 @@ public class ShortUrl {
      public void setOriginalUrl(String originalUrl) { this.originalUrl = originalUrl; }
      public Instant getCreatedAt() { return createdAt; }
      public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
@@ -48,9 +49,10 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/model/ShortUrl.java b/
 +    public void setClickCount(long clickCount) { this.clickCount = clickCount; }
  }
 diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java b/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
+index 1de7f3d..51f0440 100644
 --- a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
 +++ b/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,7 @@ import com.schwab.shortener.model.ShortUrl;
  import com.schwab.shortener.repository.ShortUrlRepository;
  import java.net.URI;
  import java.time.Instant;
@@ -58,7 +60,7 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlServic
  import java.util.List;
  import java.util.regex.Pattern;
  import org.springframework.stereotype.Service;
-@@ -11,13 +12,14 @@
+@@ -11,13 +12,14 @@ import org.springframework.transaction.annotation.Transactional;
  
  /**
   * Core domain logic for the shortener: creation (validation, alias handling,
@@ -74,7 +76,7 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlServic
      private static final int MAX_CODE_ATTEMPTS = 10;
  
      private final ShortUrlRepository shortUrlRepository;
-@@ -30,8 +32,9 @@
+@@ -30,8 +32,9 @@ public class ShortUrlService {
      }
  
      @Transactional
@@ -85,7 +87,7 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlServic
  
          String code;
          if (customAlias != null && !customAlias.isBlank()) {
-@@ -47,15 +50,18 @@
+@@ -47,15 +50,18 @@ public class ShortUrlService {
              code = generateUniqueCode();
          }
  
@@ -106,12 +108,10 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlServic
          return shortUrl.getOriginalUrl();
      }
  
-@@ -79,6 +85,16 @@
-             }
-         }
+@@ -81,6 +87,16 @@ public class ShortUrlService {
          throw new IllegalStateException("could not generate a unique short code");
-+    }
-+
+     }
+ 
 +    private Instant resolveExpiry(Integer ttlDays) {
 +        if (ttlDays == null) {
 +            return null; // never expires
@@ -120,10 +120,12 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlServic
 +            throw new IllegalArgumentException("ttlDays must be between 1 and " + MAX_TTL_DAYS);
 +        }
 +        return Instant.now().plus(ttlDays, ChronoUnit.DAYS);
-     }
- 
++    }
++
      /**
-@@ -122,6 +138,11 @@
+      * Validate the target URL. Only http/https with a public host are accepted.
+      * Localhost / private-network targets are rejected (SSRF guardrail): a
+@@ -122,6 +138,11 @@ public class ShortUrlService {
          public LinkNotFoundException(String message) { super(message); }
      }
  
@@ -135,38 +137,35 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlServic
      /** 409 — the requested custom alias is already taken. */
      public static class AliasConflictException extends RuntimeException {
          public AliasConflictException(String message) { super(message); }
-diff --git a/shortener/src/main/java/com/schwab/shortener/web/dto/CreateShortUrlRequest.java b/shortener/src/main/java/com/schwab/shortener/web/dto/CreateShortUrlRequest.java
---- a/shortener/src/main/java/com/schwab/shortener/web/dto/CreateShortUrlRequest.java
-+++ b/shortener/src/main/java/com/schwab/shortener/web/dto/CreateShortUrlRequest.java
-@@ -3,10 +3,11 @@
- import jakarta.validation.constraints.NotBlank;
- import jakarta.validation.constraints.Size;
+diff --git a/shortener/src/main/java/com/schwab/shortener/web/GlobalExceptionHandler.java b/shortener/src/main/java/com/schwab/shortener/web/GlobalExceptionHandler.java
+index 4d15ae6..60fa246 100644
+--- a/shortener/src/main/java/com/schwab/shortener/web/GlobalExceptionHandler.java
++++ b/shortener/src/main/java/com/schwab/shortener/web/GlobalExceptionHandler.java
+@@ -1,6 +1,7 @@
+ package com.schwab.shortener.web;
  
--/** POST /api/shorten body. {@code customAlias} is optional. */
-+/** POST /api/shorten body. {@code customAlias} and {@code ttlDays} are optional. */
- public record CreateShortUrlRequest(
-         @NotBlank(message = "originalUrl must not be blank")
-         @Size(max = 2048, message = "originalUrl is too long")
-         String originalUrl,
--        String customAlias
-+        String customAlias,
-+        Integer ttlDays
- ) {}
-diff --git a/shortener/src/main/java/com/schwab/shortener/web/dto/ShortUrlResponse.java b/shortener/src/main/java/com/schwab/shortener/web/dto/ShortUrlResponse.java
---- a/shortener/src/main/java/com/schwab/shortener/web/dto/ShortUrlResponse.java
-+++ b/shortener/src/main/java/com/schwab/shortener/web/dto/ShortUrlResponse.java
-@@ -7,5 +7,6 @@
-         String code,
-         String shortUrl,
-         String originalUrl,
--        Instant createdAt
-+        Instant createdAt,
-+        Instant expiresAt
- ) {}
+ import com.schwab.shortener.service.ShortUrlService.AliasConflictException;
++import com.schwab.shortener.service.ShortUrlService.LinkExpiredException;
+ import com.schwab.shortener.service.ShortUrlService.LinkNotFoundException;
+ import java.util.Map;
+ import org.springframework.http.HttpStatus;
+@@ -18,6 +19,11 @@ public class GlobalExceptionHandler {
+         return error(HttpStatus.NOT_FOUND, e.getMessage());
+     }
+ 
++    @ExceptionHandler(LinkExpiredException.class)
++    public ResponseEntity<Map<String, String>> gone(LinkExpiredException e) {
++        return error(HttpStatus.GONE, e.getMessage());
++    }
++
+     @ExceptionHandler(AliasConflictException.class)
+     public ResponseEntity<Map<String, String>> conflict(AliasConflictException e) {
+         return error(HttpStatus.CONFLICT, e.getMessage());
 diff --git a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java b/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
+index 5d9ddc4..518e622 100644
 --- a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
 +++ b/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
-@@ -23,7 +23,7 @@
+@@ -23,7 +23,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
   *
   * <ul>
   *   <li>POST /api/shorten — create a short link (201)</li>
@@ -175,7 +174,7 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController
   *   <li>GET /api/urls — list all links (demo/admin convenience)</li>
   *   <li>GET /api/health — liveness probe</li>
   * </ul>
-@@ -40,11 +40,12 @@
+@@ -40,11 +40,12 @@ public class ShortUrlController {
      @PostMapping("/api/shorten")
      public ResponseEntity<ShortUrlResponse> shorten(@Valid @RequestBody CreateShortUrlRequest request,
                                                      HttpServletRequest httpRequest) {
@@ -190,7 +189,7 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController
          return ResponseEntity.status(HttpStatus.CREATED).body(body);
      }
  
-@@ -61,7 +62,7 @@
+@@ -61,7 +62,7 @@ public class ShortUrlController {
                  .replacePath(null).build().toUriString();
          return service.listAll().stream()
                  .map(u -> new ShortUrlResponse(u.getCode(), base + "/" + u.getCode(),
@@ -199,33 +198,41 @@ diff --git a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController
                  .toList();
      }
  
-diff --git a/shortener/src/main/java/com/schwab/shortener/web/GlobalExceptionHandler.java b/shortener/src/main/java/com/schwab/shortener/web/GlobalExceptionHandler.java
---- a/shortener/src/main/java/com/schwab/shortener/web/GlobalExceptionHandler.java
-+++ b/shortener/src/main/java/com/schwab/shortener/web/GlobalExceptionHandler.java
-@@ -1,6 +1,7 @@
- package com.schwab.shortener.web;
+diff --git a/shortener/src/main/java/com/schwab/shortener/web/dto/CreateShortUrlRequest.java b/shortener/src/main/java/com/schwab/shortener/web/dto/CreateShortUrlRequest.java
+index 27a3fe6..e88ea60 100644
+--- a/shortener/src/main/java/com/schwab/shortener/web/dto/CreateShortUrlRequest.java
++++ b/shortener/src/main/java/com/schwab/shortener/web/dto/CreateShortUrlRequest.java
+@@ -3,10 +3,11 @@ package com.schwab.shortener.web.dto;
+ import jakarta.validation.constraints.NotBlank;
+ import jakarta.validation.constraints.Size;
  
- import com.schwab.shortener.service.ShortUrlService.AliasConflictException;
-+import com.schwab.shortener.service.ShortUrlService.LinkExpiredException;
- import com.schwab.shortener.service.ShortUrlService.LinkNotFoundException;
- import java.util.Map;
- import org.springframework.http.HttpStatus;
-@@ -16,6 +17,11 @@
-     @ExceptionHandler(LinkNotFoundException.class)
-     public ResponseEntity<Map<String, String>> notFound(LinkNotFoundException e) {
-         return error(HttpStatus.NOT_FOUND, e.getMessage());
-+    }
-+
-+    @ExceptionHandler(LinkExpiredException.class)
-+    public ResponseEntity<Map<String, String>> gone(LinkExpiredException e) {
-+        return error(HttpStatus.GONE, e.getMessage());
-     }
- 
-     @ExceptionHandler(AliasConflictException.class)
+-/** POST /api/shorten body. {@code customAlias} is optional. */
++/** POST /api/shorten body. {@code customAlias} and {@code ttlDays} are optional. */
+ public record CreateShortUrlRequest(
+         @NotBlank(message = "originalUrl must not be blank")
+         @Size(max = 2048, message = "originalUrl is too long")
+         String originalUrl,
+-        String customAlias
++        String customAlias,
++        Integer ttlDays
+ ) {}
+diff --git a/shortener/src/main/java/com/schwab/shortener/web/dto/ShortUrlResponse.java b/shortener/src/main/java/com/schwab/shortener/web/dto/ShortUrlResponse.java
+index 6991f80..bfe74a7 100644
+--- a/shortener/src/main/java/com/schwab/shortener/web/dto/ShortUrlResponse.java
++++ b/shortener/src/main/java/com/schwab/shortener/web/dto/ShortUrlResponse.java
+@@ -7,5 +7,6 @@ public record ShortUrlResponse(
+         String code,
+         String shortUrl,
+         String originalUrl,
+-        Instant createdAt
++        Instant createdAt,
++        Instant expiresAt
+ ) {}
 diff --git a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java b/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
+index 6144790..4090e79 100644
 --- a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
 +++ b/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
-@@ -4,8 +4,12 @@
+@@ -4,8 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  import static org.assertj.core.api.Assertions.assertThatThrownBy;
  
  import com.schwab.shortener.model.ShortUrl;
@@ -238,7 +245,7 @@ diff --git a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServic
  import java.util.HashSet;
  import java.util.Set;
  import org.junit.jupiter.api.Test;
-@@ -20,68 +24,99 @@
+@@ -20,52 +24,65 @@ class ShortUrlServiceTest {
      @Autowired
      private ShortUrlService service;
  
@@ -313,14 +320,10 @@ diff --git a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServic
  
          assertThat(service.resolve(created.getCode())).isEqualTo("https://example.com/landing");
      }
- 
-     @Test
-     void resolveUnknownCodeIsNotFound() {
--        assertThatThrownBy(() -> service.resolve("doesnotexist"))
-+        assertThatThrownBy(() -> service.resolve("doesnotexist", null, null))
+@@ -76,12 +93,30 @@ class ShortUrlServiceTest {
                  .isInstanceOf(LinkNotFoundException.class);
-+    }
-+
+     }
+ 
 +    @Test
 +    void resolveExpiredLinkIsGone() {
 +        ShortUrl created = service.createShortUrl("https://example.com/old", null, 1);
@@ -329,8 +332,8 @@ diff --git a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServic
 +
 +        assertThatThrownBy(() -> service.resolve(created.getCode()))
 +                .isInstanceOf(LinkExpiredException.class);
-     }
- 
++    }
++
      @Test
      void generatedCodesAreUniqueAcrossManyCreates() {
          Set<String> codes = new HashSet<>();
@@ -350,9 +353,10 @@ diff --git a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServic
 +    }
  }
 diff --git a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java b/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
+index 2ddbb4b..074af64 100644
 --- a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
 +++ b/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
-@@ -8,6 +8,10 @@
+@@ -8,6 +8,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
  
  import com.fasterxml.jackson.databind.ObjectMapper;
@@ -363,17 +367,17 @@ diff --git a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlController
  import java.util.Map;
  import org.junit.jupiter.api.Test;
  import org.springframework.beans.factory.annotation.Autowired;
-@@ -27,6 +31,9 @@
- 
+@@ -28,6 +32,9 @@ class ShortUrlControllerTest {
      @Autowired
      private ObjectMapper objectMapper;
-+
+ 
 +    @Autowired
 +    private ShortUrlRepository repository;
- 
++
      @Test
      void healthIsUp() throws Exception {
-@@ -51,17 +58,19 @@
+         mockMvc.perform(get("/api/health"))
+@@ -51,17 +58,19 @@ class ShortUrlControllerTest {
          mockMvc.perform(get("/" + code))
                  .andExpect(status().isFound())
                  .andExpect(header().string("Location", "https://example.com/some/long/page"));
@@ -396,10 +400,11 @@ diff --git a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlController
      }
  
      @Test
-@@ -93,6 +102,15 @@
+@@ -92,6 +101,15 @@ class ShortUrlControllerTest {
+         mockMvc.perform(get("/zzzzzzz")).andExpect(status().isNotFound());
      }
  
-     @Test
++    @Test
 +    void expiredLinkIsGone() throws Exception {
 +        ShortUrl expired = new ShortUrl("oldlink", "https://example.com/old",
 +                Instant.now().minus(2, ChronoUnit.DAYS), Instant.now().minus(1, ChronoUnit.HOURS));
@@ -408,7 +413,6 @@ diff --git a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlController
 +        mockMvc.perform(get("/oldlink")).andExpect(status().isGone());
 +    }
 +
-+    @Test
+     @Test
      void listReturnsCreatedLinks() throws Exception {
          String body = objectMapper.writeValueAsString(Map.of("originalUrl", "https://example.com/l"));
-         mockMvc.perform(post("/api/shorten")

@@ -1,162 +1,6 @@
-diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java b/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
---- a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
-+++ b/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
-@@ -1,7 +1,11 @@
- package com.schwab.shortener.service;
- 
-+import com.schwab.shortener.model.ClickEvent;
- import com.schwab.shortener.model.ShortUrl;
-+import com.schwab.shortener.repository.ClickEventRepository;
- import com.schwab.shortener.repository.ShortUrlRepository;
-+import com.schwab.shortener.web.dto.AnalyticsResponse;
-+import com.schwab.shortener.web.dto.ClickDto;
- import java.net.URI;
- import java.time.Instant;
- import java.time.temporal.ChronoUnit;
-@@ -12,7 +16,8 @@
- 
- /**
-  * Core domain logic for the shortener: creation (validation, alias handling,
-- * collision-safe code generation, expiry) and redirect resolution.
-+ * collision-safe code generation, expiry), redirect resolution (expiry + click
-+ * recording), and analytics.
-  */
- @Service
- public class ShortUrlService {
-@@ -23,11 +28,14 @@
-     private static final int MAX_CODE_ATTEMPTS = 10;
- 
-     private final ShortUrlRepository shortUrlRepository;
-+    private final ClickEventRepository clickEventRepository;
-     private final CodeGenerator codeGenerator;
- 
-     public ShortUrlService(ShortUrlRepository shortUrlRepository,
-+                           ClickEventRepository clickEventRepository,
-                            CodeGenerator codeGenerator) {
-         this.shortUrlRepository = shortUrlRepository;
-+        this.clickEventRepository = clickEventRepository;
-         this.codeGenerator = codeGenerator;
-     }
- 
-@@ -54,15 +62,31 @@
-         return shortUrlRepository.save(shortUrl);
-     }
- 
--    /** Resolve a code to its target URL; expired links are gone (410). */
--    @Transactional(readOnly = true)
--    public String resolve(String code) {
-+    /** Resolve a code to its target URL, recording the click. */
-+    @Transactional
-+    public String resolve(String code, String userAgent, String referrer) {
-         ShortUrl shortUrl = shortUrlRepository.findByCode(code)
-                 .orElseThrow(() -> new LinkNotFoundException("no link for code '" + code + "'"));
-         if (shortUrl.isExpired()) {
-             throw new LinkExpiredException("link '" + code + "' expired at " + shortUrl.getExpiresAt());
-         }
-+        shortUrl.setClickCount(shortUrl.getClickCount() + 1);
-+        shortUrlRepository.save(shortUrl);
-+        clickEventRepository.save(new ClickEvent(shortUrl, Instant.now(), userAgent, referrer));
-         return shortUrl.getOriginalUrl();
-+    }
-+
-+    @Transactional(readOnly = true)
-+    public AnalyticsResponse analytics(String code) {
-+        ShortUrl shortUrl = shortUrlRepository.findByCode(code)
-+                .orElseThrow(() -> new LinkNotFoundException("no link for code '" + code + "'"));
-+        List<ClickDto> recent = clickEventRepository
-+                .findTop10ByShortUrlOrderByClickedAtDesc(shortUrl).stream()
-+                .map(e -> new ClickDto(e.getClickedAt(), e.getUserAgent(), e.getReferrer()))
-+                .toList();
-+        return new AnalyticsResponse(shortUrl.getCode(), shortUrl.getOriginalUrl(),
-+                shortUrl.getCreatedAt(), shortUrl.getExpiresAt(),
-+                clickEventRepository.countByShortUrl(shortUrl), recent);
-     }
- 
-     @Transactional(readOnly = true)
-diff --git a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java b/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
---- a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
-+++ b/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
-@@ -2,6 +2,7 @@
- 
- import com.schwab.shortener.model.ShortUrl;
- import com.schwab.shortener.service.ShortUrlService;
-+import com.schwab.shortener.web.dto.AnalyticsResponse;
- import com.schwab.shortener.web.dto.CreateShortUrlRequest;
- import com.schwab.shortener.web.dto.ShortUrlResponse;
- import jakarta.servlet.http.HttpServletRequest;
-@@ -24,6 +25,7 @@
-  * <ul>
-  *   <li>POST /api/shorten — create a short link (201)</li>
-  *   <li>GET /{code} — redirect to the original URL (302), 404 unknown, 410 expired</li>
-+ *   <li>GET /api/analytics/{code} — click counts + recent clicks</li>
-  *   <li>GET /api/urls — list all links (demo/admin convenience)</li>
-  *   <li>GET /api/health — liveness probe</li>
-  * </ul>
-@@ -50,10 +52,16 @@
-     }
- 
-     @GetMapping("/{code:[A-Za-z0-9_-]+}")
--    public ResponseEntity<Void> redirect(@PathVariable String code) {
--        String target = service.resolve(code);
-+    public ResponseEntity<Void> redirect(@PathVariable String code, HttpServletRequest httpRequest) {
-+        String target = service.resolve(code,
-+                httpRequest.getHeader("User-Agent"), httpRequest.getHeader("Referer"));
-         return ResponseEntity.status(HttpStatus.FOUND)
-                 .location(URI.create(target)).build();
-+    }
-+
-+    @GetMapping("/api/analytics/{code}")
-+    public AnalyticsResponse analytics(@PathVariable String code) {
-+        return service.analytics(code);
-     }
- 
-     @GetMapping("/api/urls")
-diff --git a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java b/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
---- a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
-+++ b/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
-@@ -81,10 +81,16 @@
-     }
- 
-     @Test
--    void resolveReturnsTarget() {
-+    void resolveReturnsTargetAndRecordsClick() {
-         ShortUrl created = service.createShortUrl("https://example.com/landing", null, null);
- 
--        assertThat(service.resolve(created.getCode())).isEqualTo("https://example.com/landing");
-+        String target = service.resolve(created.getCode(), "test-agent", "https://referrer.example");
-+        var stats = service.analytics(created.getCode());
-+
-+        assertThat(target).isEqualTo("https://example.com/landing");
-+        assertThat(stats.totalClicks()).isEqualTo(1);
-+        assertThat(stats.recentClicks()).hasSize(1);
-+        assertThat(stats.recentClicks().get(0).userAgent()).isEqualTo("test-agent");
-     }
- 
-     @Test
-@@ -99,7 +105,7 @@
-         created.setExpiresAt(Instant.now().minus(1, ChronoUnit.HOURS));
-         repository.save(created);
- 
--        assertThatThrownBy(() -> service.resolve(created.getCode()))
-+        assertThatThrownBy(() -> service.resolve(created.getCode(), null, null))
-                 .isInstanceOf(LinkExpiredException.class);
-     }
- 
-diff --git a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java b/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
---- a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
-+++ b/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
-@@ -59,6 +59,9 @@
-                 .andExpect(status().isFound())
-                 .andExpect(header().string("Location", "https://example.com/some/long/page"));
- 
-+        mockMvc.perform(get("/api/analytics/" + code))
-+                .andExpect(status().isOk())
-+                .andExpect(jsonPath("$.totalClicks").value(1));
-     }
- 
-     @Test
 diff --git a/shortener/src/main/java/com/schwab/shortener/model/ClickEvent.java b/shortener/src/main/java/com/schwab/shortener/model/ClickEvent.java
 new file mode 100644
+index 0000000..8b91bfb
 --- /dev/null
 +++ b/shortener/src/main/java/com/schwab/shortener/model/ClickEvent.java
 @@ -0,0 +1,52 @@
@@ -214,6 +58,7 @@ new file mode 100644
 +}
 diff --git a/shortener/src/main/java/com/schwab/shortener/repository/ClickEventRepository.java b/shortener/src/main/java/com/schwab/shortener/repository/ClickEventRepository.java
 new file mode 100644
+index 0000000..e36f12c
 --- /dev/null
 +++ b/shortener/src/main/java/com/schwab/shortener/repository/ClickEventRepository.java
 @@ -0,0 +1,11 @@
@@ -228,19 +73,128 @@ new file mode 100644
 +    long countByShortUrl(ShortUrl shortUrl);
 +    List<ClickEvent> findTop10ByShortUrlOrderByClickedAtDesc(ShortUrl shortUrl);
 +}
-diff --git a/shortener/src/main/java/com/schwab/shortener/web/dto/ClickDto.java b/shortener/src/main/java/com/schwab/shortener/web/dto/ClickDto.java
-new file mode 100644
---- /dev/null
-+++ b/shortener/src/main/java/com/schwab/shortener/web/dto/ClickDto.java
-@@ -0,0 +1,6 @@
-+package com.schwab.shortener.web.dto;
+diff --git a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java b/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
+index 51f0440..1040429 100644
+--- a/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
++++ b/shortener/src/main/java/com/schwab/shortener/service/ShortUrlService.java
+@@ -1,7 +1,11 @@
+ package com.schwab.shortener.service;
+ 
++import com.schwab.shortener.model.ClickEvent;
+ import com.schwab.shortener.model.ShortUrl;
++import com.schwab.shortener.repository.ClickEventRepository;
+ import com.schwab.shortener.repository.ShortUrlRepository;
++import com.schwab.shortener.web.dto.AnalyticsResponse;
++import com.schwab.shortener.web.dto.ClickDto;
+ import java.net.URI;
+ import java.time.Instant;
+ import java.time.temporal.ChronoUnit;
+@@ -12,7 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
+ 
+ /**
+  * Core domain logic for the shortener: creation (validation, alias handling,
+- * collision-safe code generation, expiry) and redirect resolution.
++ * collision-safe code generation, expiry), redirect resolution (expiry + click
++ * recording), and analytics.
+  */
+ @Service
+ public class ShortUrlService {
+@@ -23,11 +28,14 @@ public class ShortUrlService {
+     private static final int MAX_CODE_ATTEMPTS = 10;
+ 
+     private final ShortUrlRepository shortUrlRepository;
++    private final ClickEventRepository clickEventRepository;
+     private final CodeGenerator codeGenerator;
+ 
+     public ShortUrlService(ShortUrlRepository shortUrlRepository,
++                           ClickEventRepository clickEventRepository,
+                            CodeGenerator codeGenerator) {
+         this.shortUrlRepository = shortUrlRepository;
++        this.clickEventRepository = clickEventRepository;
+         this.codeGenerator = codeGenerator;
+     }
+ 
+@@ -54,17 +62,33 @@ public class ShortUrlService {
+         return shortUrlRepository.save(shortUrl);
+     }
+ 
+-    /** Resolve a code to its target URL; expired links are gone (410). */
+-    @Transactional(readOnly = true)
+-    public String resolve(String code) {
++    /** Resolve a code to its target URL, recording the click. */
++    @Transactional
++    public String resolve(String code, String userAgent, String referrer) {
+         ShortUrl shortUrl = shortUrlRepository.findByCode(code)
+                 .orElseThrow(() -> new LinkNotFoundException("no link for code '" + code + "'"));
+         if (shortUrl.isExpired()) {
+             throw new LinkExpiredException("link '" + code + "' expired at " + shortUrl.getExpiresAt());
+         }
++        shortUrl.setClickCount(shortUrl.getClickCount() + 1);
++        shortUrlRepository.save(shortUrl);
++        clickEventRepository.save(new ClickEvent(shortUrl, Instant.now(), userAgent, referrer));
+         return shortUrl.getOriginalUrl();
+     }
+ 
++    @Transactional(readOnly = true)
++    public AnalyticsResponse analytics(String code) {
++        ShortUrl shortUrl = shortUrlRepository.findByCode(code)
++                .orElseThrow(() -> new LinkNotFoundException("no link for code '" + code + "'"));
++        List<ClickDto> recent = clickEventRepository
++                .findTop10ByShortUrlOrderByClickedAtDesc(shortUrl).stream()
++                .map(e -> new ClickDto(e.getClickedAt(), e.getUserAgent(), e.getReferrer()))
++                .toList();
++        return new AnalyticsResponse(shortUrl.getCode(), shortUrl.getOriginalUrl(),
++                shortUrl.getCreatedAt(), shortUrl.getExpiresAt(),
++                clickEventRepository.countByShortUrl(shortUrl), recent);
++    }
 +
-+import java.time.Instant;
+     @Transactional(readOnly = true)
+     public List<ShortUrl> listAll() {
+         return shortUrlRepository.findAll();
+diff --git a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java b/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
+index 518e622..ff638d9 100644
+--- a/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
++++ b/shortener/src/main/java/com/schwab/shortener/web/ShortUrlController.java
+@@ -2,6 +2,7 @@ package com.schwab.shortener.web;
+ 
+ import com.schwab.shortener.model.ShortUrl;
+ import com.schwab.shortener.service.ShortUrlService;
++import com.schwab.shortener.web.dto.AnalyticsResponse;
+ import com.schwab.shortener.web.dto.CreateShortUrlRequest;
+ import com.schwab.shortener.web.dto.ShortUrlResponse;
+ import jakarta.servlet.http.HttpServletRequest;
+@@ -24,6 +25,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+  * <ul>
+  *   <li>POST /api/shorten — create a short link (201)</li>
+  *   <li>GET /{code} — redirect to the original URL (302), 404 unknown, 410 expired</li>
++ *   <li>GET /api/analytics/{code} — click counts + recent clicks</li>
+  *   <li>GET /api/urls — list all links (demo/admin convenience)</li>
+  *   <li>GET /api/health — liveness probe</li>
+  * </ul>
+@@ -50,12 +52,18 @@ public class ShortUrlController {
+     }
+ 
+     @GetMapping("/{code:[A-Za-z0-9_-]+}")
+-    public ResponseEntity<Void> redirect(@PathVariable String code) {
+-        String target = service.resolve(code);
++    public ResponseEntity<Void> redirect(@PathVariable String code, HttpServletRequest httpRequest) {
++        String target = service.resolve(code,
++                httpRequest.getHeader("User-Agent"), httpRequest.getHeader("Referer"));
+         return ResponseEntity.status(HttpStatus.FOUND)
+                 .location(URI.create(target)).build();
+     }
+ 
++    @GetMapping("/api/analytics/{code}")
++    public AnalyticsResponse analytics(@PathVariable String code) {
++        return service.analytics(code);
++    }
 +
-+/** One recorded click, as exposed by the analytics endpoint. */
-+public record ClickDto(Instant clickedAt, String userAgent, String referrer) {}
+     @GetMapping("/api/urls")
+     public List<ShortUrlResponse> listAll(HttpServletRequest httpRequest) {
+         String base = ServletUriComponentsBuilder.fromRequestUri(httpRequest)
 diff --git a/shortener/src/main/java/com/schwab/shortener/web/dto/AnalyticsResponse.java b/shortener/src/main/java/com/schwab/shortener/web/dto/AnalyticsResponse.java
 new file mode 100644
+index 0000000..4b4858c
 --- /dev/null
 +++ b/shortener/src/main/java/com/schwab/shortener/web/dto/AnalyticsResponse.java
 @@ -0,0 +1,14 @@
@@ -258,3 +212,61 @@ new file mode 100644
 +        long totalClicks,
 +        List<ClickDto> recentClicks
 +) {}
+diff --git a/shortener/src/main/java/com/schwab/shortener/web/dto/ClickDto.java b/shortener/src/main/java/com/schwab/shortener/web/dto/ClickDto.java
+new file mode 100644
+index 0000000..6f817ec
+--- /dev/null
++++ b/shortener/src/main/java/com/schwab/shortener/web/dto/ClickDto.java
+@@ -0,0 +1,6 @@
++package com.schwab.shortener.web.dto;
++
++import java.time.Instant;
++
++/** One recorded click, as exposed by the analytics endpoint. */
++public record ClickDto(Instant clickedAt, String userAgent, String referrer) {}
+diff --git a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java b/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
+index 4090e79..e1f4b0c 100644
+--- a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
++++ b/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
+@@ -81,10 +81,16 @@ class ShortUrlServiceTest {
+     }
+ 
+     @Test
+-    void resolveReturnsTarget() {
++    void resolveReturnsTargetAndRecordsClick() {
+         ShortUrl created = service.createShortUrl("https://example.com/landing", null, null);
+ 
+-        assertThat(service.resolve(created.getCode())).isEqualTo("https://example.com/landing");
++        String target = service.resolve(created.getCode(), "test-agent", "https://referrer.example");
++        var stats = service.analytics(created.getCode());
++
++        assertThat(target).isEqualTo("https://example.com/landing");
++        assertThat(stats.totalClicks()).isEqualTo(1);
++        assertThat(stats.recentClicks()).hasSize(1);
++        assertThat(stats.recentClicks().get(0).userAgent()).isEqualTo("test-agent");
+     }
+ 
+     @Test
+@@ -99,7 +105,7 @@ class ShortUrlServiceTest {
+         created.setExpiresAt(Instant.now().minus(1, ChronoUnit.HOURS));
+         repository.save(created);
+ 
+-        assertThatThrownBy(() -> service.resolve(created.getCode()))
++        assertThatThrownBy(() -> service.resolve(created.getCode(), null, null))
+                 .isInstanceOf(LinkExpiredException.class);
+     }
+ 
+diff --git a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java b/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
+index 074af64..149cbcf 100644
+--- a/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
++++ b/shortener/src/test/java/com/schwab/shortener/web/ShortUrlControllerTest.java
+@@ -59,6 +59,9 @@ class ShortUrlControllerTest {
+                 .andExpect(status().isFound())
+                 .andExpect(header().string("Location", "https://example.com/some/long/page"));
+ 
++        mockMvc.perform(get("/api/analytics/" + code))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.totalClicks").value(1));
+     }
+ 
+     @Test
