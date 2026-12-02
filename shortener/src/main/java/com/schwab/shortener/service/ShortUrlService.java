@@ -1,7 +1,11 @@
 package com.schwab.shortener.service;
 
+import com.schwab.shortener.model.ClickEvent;
 import com.schwab.shortener.model.ShortUrl;
+import com.schwab.shortener.repository.ClickEventRepository;
 import com.schwab.shortener.repository.ShortUrlRepository;
+import com.schwab.shortener.web.dto.AnalyticsResponse;
+import com.schwab.shortener.web.dto.ClickDto;
 import java.net.URI;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -12,7 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Core domain logic for the shortener: creation (validation, alias handling,
- * collision-safe code generation, expiry) and redirect resolution.
+ * collision-safe code generation, expiry), redirect resolution (expiry + click
+ * recording), and analytics.
  */
 @Service
 public class ShortUrlService {
@@ -23,11 +28,14 @@ public class ShortUrlService {
     private static final int MAX_CODE_ATTEMPTS = 10;
 
     private final ShortUrlRepository shortUrlRepository;
+    private final ClickEventRepository clickEventRepository;
     private final CodeGenerator codeGenerator;
 
     public ShortUrlService(ShortUrlRepository shortUrlRepository,
+                           ClickEventRepository clickEventRepository,
                            CodeGenerator codeGenerator) {
         this.shortUrlRepository = shortUrlRepository;
+        this.clickEventRepository = clickEventRepository;
         this.codeGenerator = codeGenerator;
     }
 
@@ -54,15 +62,31 @@ public class ShortUrlService {
         return shortUrlRepository.save(shortUrl);
     }
 
-    /** Resolve a code to its target URL; expired links are gone (410). */
-    @Transactional(readOnly = true)
-    public String resolve(String code) {
+    /** Resolve a code to its target URL, recording the click. */
+    @Transactional
+    public String resolve(String code, String userAgent, String referrer) {
         ShortUrl shortUrl = shortUrlRepository.findByCode(code)
                 .orElseThrow(() -> new LinkNotFoundException("no link for code '" + code + "'"));
         if (shortUrl.isExpired()) {
             throw new LinkExpiredException("link '" + code + "' expired at " + shortUrl.getExpiresAt());
         }
+        shortUrl.setClickCount(shortUrl.getClickCount() + 1);
+        shortUrlRepository.save(shortUrl);
+        clickEventRepository.save(new ClickEvent(shortUrl, Instant.now(), userAgent, referrer));
         return shortUrl.getOriginalUrl();
+    }
+
+    @Transactional(readOnly = true)
+    public AnalyticsResponse analytics(String code) {
+        ShortUrl shortUrl = shortUrlRepository.findByCode(code)
+                .orElseThrow(() -> new LinkNotFoundException("no link for code '" + code + "'"));
+        List<ClickDto> recent = clickEventRepository
+                .findTop10ByShortUrlOrderByClickedAtDesc(shortUrl).stream()
+                .map(e -> new ClickDto(e.getClickedAt(), e.getUserAgent(), e.getReferrer()))
+                .toList();
+        return new AnalyticsResponse(shortUrl.getCode(), shortUrl.getOriginalUrl(),
+                shortUrl.getCreatedAt(), shortUrl.getExpiresAt(),
+                clickEventRepository.countByShortUrl(shortUrl), recent);
     }
 
     @Transactional(readOnly = true)

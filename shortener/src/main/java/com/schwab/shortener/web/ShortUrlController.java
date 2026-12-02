@@ -2,6 +2,7 @@ package com.schwab.shortener.web;
 
 import com.schwab.shortener.model.ShortUrl;
 import com.schwab.shortener.service.ShortUrlService;
+import com.schwab.shortener.web.dto.AnalyticsResponse;
 import com.schwab.shortener.web.dto.CreateShortUrlRequest;
 import com.schwab.shortener.web.dto.ShortUrlResponse;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,6 +25,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
  * <ul>
  *   <li>POST /api/shorten — create a short link (201)</li>
  *   <li>GET /{code} — redirect to the original URL (302), 404 unknown, 410 expired</li>
+ *   <li>GET /api/analytics/{code} — click counts + recent clicks</li>
  *   <li>GET /api/urls — list all links (demo/admin convenience)</li>
  *   <li>GET /api/health — liveness probe</li>
  * </ul>
@@ -50,10 +52,16 @@ public class ShortUrlController {
     }
 
     @GetMapping("/{code:[A-Za-z0-9_-]+}")
-    public ResponseEntity<Void> redirect(@PathVariable String code) {
-        String target = service.resolve(code);
+    public ResponseEntity<Void> redirect(@PathVariable String code, HttpServletRequest httpRequest) {
+        String target = service.resolve(code,
+                httpRequest.getHeader("User-Agent"), httpRequest.getHeader("Referer"));
         return ResponseEntity.status(HttpStatus.FOUND)
                 .location(URI.create(target)).build();
+    }
+
+    @GetMapping("/api/analytics/{code}")
+    public AnalyticsResponse analytics(@PathVariable String code) {
+        return service.analytics(code);
     }
 
     @GetMapping("/api/urls")

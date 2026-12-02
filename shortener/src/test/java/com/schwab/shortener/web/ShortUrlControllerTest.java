@@ -59,6 +59,9 @@ class ShortUrlControllerTest {
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location", "https://example.com/some/long/page"));
 
+        mockMvc.perform(get("/api/analytics/" + code))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalClicks").value(1));
     }
 
     @Test

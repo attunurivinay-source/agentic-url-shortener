@@ -81,15 +81,21 @@ class ShortUrlServiceTest {
     }
 
     @Test
-    void resolveReturnsTarget() {
+    void resolveReturnsTargetAndRecordsClick() {
         ShortUrl created = service.createShortUrl("https://example.com/landing", null, null);
 
-        assertThat(service.resolve(created.getCode())).isEqualTo("https://example.com/landing");
+        String target = service.resolve(created.getCode(), "test-agent", "https://referrer.example");
+        var stats = service.analytics(created.getCode());
+
+        assertThat(target).isEqualTo("https://example.com/landing");
+        assertThat(stats.totalClicks()).isEqualTo(1);
+        assertThat(stats.recentClicks()).hasSize(1);
+        assertThat(stats.recentClicks().get(0).userAgent()).isEqualTo("test-agent");
     }
 
     @Test
     void resolveUnknownCodeIsNotFound() {
-        assertThatThrownBy(() -> service.resolve("doesnotexist"))
+        assertThatThrownBy(() -> service.resolve("doesnotexist", null, null))
                 .isInstanceOf(LinkNotFoundException.class);
     }
 
@@ -99,7 +105,7 @@ class ShortUrlServiceTest {
         created.setExpiresAt(Instant.now().minus(1, ChronoUnit.HOURS));
         repository.save(created);
 
-        assertThatThrownBy(() -> service.resolve(created.getCode()))
+        assertThatThrownBy(() -> service.resolve(created.getCode(), null, null))
                 .isInstanceOf(LinkExpiredException.class);
     }
 
