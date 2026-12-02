@@ -7,5 +7,6 @@ public record ShortUrlResponse(
         String code,
         String shortUrl,
         String originalUrl,
-        Instant createdAt
+        Instant createdAt,
+        Instant expiresAt
 ) {}

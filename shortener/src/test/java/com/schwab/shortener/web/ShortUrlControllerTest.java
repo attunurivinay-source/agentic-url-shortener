@@ -8,6 +8,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.schwab.shortener.model.ShortUrl;
+import com.schwab.shortener.repository.ShortUrlRepository;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +31,9 @@ class ShortUrlControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private ShortUrlRepository repository;
 
     @Test
     void healthIsUp() throws Exception {
@@ -51,17 +58,19 @@ class ShortUrlControllerTest {
         mockMvc.perform(get("/" + code))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location", "https://example.com/some/long/page"));
+
     }
 
     @Test
-    void shortenWithAlias() throws Exception {
+    void shortenWithAliasAndTtl() throws Exception {
         String body = objectMapper.writeValueAsString(
-                Map.of("originalUrl", "https://example.com/docs", "customAlias", "docs-2026"));
+                Map.of("originalUrl", "https://example.com/docs", "customAlias", "docs-2026", "ttlDays", 30));
 
         mockMvc.perform(post("/api/shorten")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.code").value("docs-2026"));
+                .andExpect(jsonPath("$.code").value("docs-2026"))
+                .andExpect(jsonPath("$.expiresAt").exists());
     }
 
     @Test
@@ -90,6 +99,15 @@ class ShortUrlControllerTest {
     @Test
     void unknownCodeIsNotFound() throws Exception {
         mockMvc.perform(get("/zzzzzzz")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void expiredLinkIsGone() throws Exception {
+        ShortUrl expired = new ShortUrl("oldlink", "https://example.com/old",
+                Instant.now().minus(2, ChronoUnit.DAYS), Instant.now().minus(1, ChronoUnit.HOURS));
+        repository.save(expired);
+
+        mockMvc.perform(get("/oldlink")).andExpect(status().isGone());
     }
 
     @Test

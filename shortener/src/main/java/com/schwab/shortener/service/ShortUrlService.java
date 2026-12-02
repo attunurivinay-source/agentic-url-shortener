@@ -4,6 +4,7 @@ import com.schwab.shortener.model.ShortUrl;
 import com.schwab.shortener.repository.ShortUrlRepository;
 import java.net.URI;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
@@ -11,13 +12,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Core domain logic for the shortener: creation (validation, alias handling,
- * collision-safe code generation) and redirect resolution.
+ * collision-safe code generation, expiry) and redirect resolution.
  */
 @Service
 public class ShortUrlService {
 
     /** Custom aliases: 3–32 chars, letters/digits/dash/underscore. */
     public static final Pattern ALIAS_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{3,32}$");
+    public static final int MAX_TTL_DAYS = 365;
     private static final int MAX_CODE_ATTEMPTS = 10;
 
     private final ShortUrlRepository shortUrlRepository;
@@ -30,8 +32,9 @@ public class ShortUrlService {
     }
 
     @Transactional
-    public ShortUrl createShortUrl(String originalUrl, String customAlias) {
+    public ShortUrl createShortUrl(String originalUrl, String customAlias, Integer ttlDays) {
         String target = validateTargetUrl(originalUrl);
+        Instant expiresAt = resolveExpiry(ttlDays);
 
         String code;
         if (customAlias != null && !customAlias.isBlank()) {
@@ -47,15 +50,18 @@ public class ShortUrlService {
             code = generateUniqueCode();
         }
 
-        ShortUrl shortUrl = new ShortUrl(code, target, Instant.now());
+        ShortUrl shortUrl = new ShortUrl(code, target, Instant.now(), expiresAt);
         return shortUrlRepository.save(shortUrl);
     }
 
-    /** Resolve a code to its target URL. */
+    /** Resolve a code to its target URL; expired links are gone (410). */
     @Transactional(readOnly = true)
     public String resolve(String code) {
         ShortUrl shortUrl = shortUrlRepository.findByCode(code)
                 .orElseThrow(() -> new LinkNotFoundException("no link for code '" + code + "'"));
+        if (shortUrl.isExpired()) {
+            throw new LinkExpiredException("link '" + code + "' expired at " + shortUrl.getExpiresAt());
+        }
         return shortUrl.getOriginalUrl();
     }
 
@@ -79,6 +85,16 @@ public class ShortUrlService {
             }
         }
         throw new IllegalStateException("could not generate a unique short code");
+    }
+
+    private Instant resolveExpiry(Integer ttlDays) {
+        if (ttlDays == null) {
+            return null; // never expires
+        }
+        if (ttlDays < 1 || ttlDays > MAX_TTL_DAYS) {
+            throw new IllegalArgumentException("ttlDays must be between 1 and " + MAX_TTL_DAYS);
+        }
+        return Instant.now().plus(ttlDays, ChronoUnit.DAYS);
     }
 
     /**
@@ -120,6 +136,11 @@ public class ShortUrlService {
     /** 404 — no link for the requested code. */
     public static class LinkNotFoundException extends RuntimeException {
         public LinkNotFoundException(String message) { super(message); }
+    }
+
+    /** 410 — the link existed but its expiry passed. */
+    public static class LinkExpiredException extends RuntimeException {
+        public LinkExpiredException(String message) { super(message); }
     }
 
     /** 409 — the requested custom alias is already taken. */

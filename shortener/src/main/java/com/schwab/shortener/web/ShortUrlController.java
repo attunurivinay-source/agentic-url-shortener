@@ -23,7 +23,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
  *
  * <ul>
  *   <li>POST /api/shorten — create a short link (201)</li>
- *   <li>GET /{code} — redirect to the original URL (302), 404 unknown</li>
+ *   <li>GET /{code} — redirect to the original URL (302), 404 unknown, 410 expired</li>
  *   <li>GET /api/urls — list all links (demo/admin convenience)</li>
  *   <li>GET /api/health — liveness probe</li>
  * </ul>
@@ -40,11 +40,12 @@ public class ShortUrlController {
     @PostMapping("/api/shorten")
     public ResponseEntity<ShortUrlResponse> shorten(@Valid @RequestBody CreateShortUrlRequest request,
                                                     HttpServletRequest httpRequest) {
-        ShortUrl created = service.createShortUrl(request.originalUrl(), request.customAlias());
+        ShortUrl created = service.createShortUrl(
+                request.originalUrl(), request.customAlias(), request.ttlDays());
         String base = ServletUriComponentsBuilder.fromRequestUri(httpRequest)
                 .replacePath(null).build().toUriString();
         ShortUrlResponse body = new ShortUrlResponse(created.getCode(), base + "/" + created.getCode(),
-                created.getOriginalUrl(), created.getCreatedAt());
+                created.getOriginalUrl(), created.getCreatedAt(), created.getExpiresAt());
         return ResponseEntity.status(HttpStatus.CREATED).body(body);
     }
 
@@ -61,7 +62,7 @@ public class ShortUrlController {
                 .replacePath(null).build().toUriString();
         return service.listAll().stream()
                 .map(u -> new ShortUrlResponse(u.getCode(), base + "/" + u.getCode(),
-                        u.getOriginalUrl(), u.getCreatedAt()))
+                        u.getOriginalUrl(), u.getCreatedAt(), u.getExpiresAt()))
                 .toList();
     }
 

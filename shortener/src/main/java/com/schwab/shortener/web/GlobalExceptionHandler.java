@@ -1,6 +1,7 @@
 package com.schwab.shortener.web;
 
 import com.schwab.shortener.service.ShortUrlService.AliasConflictException;
+import com.schwab.shortener.service.ShortUrlService.LinkExpiredException;
 import com.schwab.shortener.service.ShortUrlService.LinkNotFoundException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -16,6 +17,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(LinkNotFoundException.class)
     public ResponseEntity<Map<String, String>> notFound(LinkNotFoundException e) {
         return error(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(LinkExpiredException.class)
+    public ResponseEntity<Map<String, String>> gone(LinkExpiredException e) {
+        return error(HttpStatus.GONE, e.getMessage());
     }
 
     @ExceptionHandler(AliasConflictException.class)
