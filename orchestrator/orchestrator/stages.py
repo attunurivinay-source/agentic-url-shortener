@@ -12,6 +12,7 @@ calls the service's REST API directly and never touches the database.
 
 import asyncio
 import json
+import os
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -379,8 +380,19 @@ async def implement_stage(state: RunState, ctx: RunContext) -> dict:
 
 
 def _try_apply(work_dir: Path, patch_path: Path) -> bool:
+    # The work dir lives INSIDE the repo, and that breaks plain
+    # `git apply`: git resolves the patch paths against the enclosing
+    # repo, whose tracked shortener/ already contains the change, so it
+    # silently SKIPS every hunk as "already applied" (exit 0, work-dir
+    # files untouched). The ceiling makes git treat the work dir as
+    # outside any repository, so the patch applies to the work-dir
+    # files themselves. (Verified: without the ceiling, `git apply`
+    # exits 0 and changes nothing; with it, the patch applies.)
+    env = dict(os.environ)
+    env["GIT_CEILING_DIRECTORIES"] = str(work_dir.parent)
     proc = subprocess.run(["git", "apply", str(patch_path)],
-                          cwd=str(work_dir), capture_output=True, timeout=60)
+                          cwd=str(work_dir), capture_output=True, timeout=60,
+                          env=env)
     return proc.returncode == 0
 
 
@@ -471,12 +483,15 @@ async def _smoke_sequence(ctx: RunContext, state: RunState, attempt: int = 1) ->
     """Live end-to-end check through MCP tools only: create -> resolve ->
     analytics. Returns {"ok": bool, "detail": str}.
 
-    The custom alias is unique per run + attempt: verification retries (and
-    replan cycles, which reuse the live service and its data) would otherwise
-    collide on the fixed alias and fail with 409 on every retry.
+    The custom alias is unique per run + replan cycle + attempt: the run id
+    carries a random suffix (its last 8 chars), the replan count
+    distinguishes cycles that reuse the live service and its data, and the
+    attempt distinguishes retries within one verification. Without this,
+    a retry would collide on a fixed alias and fail with 409.
     """
     scenario = state["scenario"]
-    alias = f"demo-{scenario}-{str(state.get('run_id', 'x'))[:8]}-{attempt}"
+    alias = (f"demo-{scenario}-{str(state.get('run_id', 'x'))[-8:]}-"
+             f"{state.get('replans', 0)}-{attempt}")
     created = await _mcp_call(ctx, state, "create_short_url",
                               {"original_url": "https://example.com/schwab-demo",
                                "custom_alias": alias})
