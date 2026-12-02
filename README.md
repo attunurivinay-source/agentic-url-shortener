@@ -112,3 +112,16 @@ resets connections. `shortener/.mvn/maven.config` forces IPv4
 harmless on a normal network. If Maven cannot reach Central, check that
 `~/.m2/settings.xml` carries the egress proxy (host `hatch-egress-proxy`,
 port `3128`).
+
+## Toolchain on this VM (sandbox note)
+
+The sandbox wipes `/opt` and apt-installed packages on restart, so the
+Java toolchain lives in the persistent workspace instead:
+
+- `~/workspace/tools/jdk-17/` — Temurin OpenJDK 17 (tarball)
+- `~/workspace/tools/apache-maven-3.9.9/` — Maven 3.9.9 (tarball)
+
+`scenarios/run_scenario.py` prepends both to `PATH` automatically when they
+exist. If you set the toolchain up fresh, also copy the egress-proxy
+`~/.m2/settings.xml` into place (host `hatch-egress-proxy`, port `3128`) —
+Maven on this VM needs it to reach Central.

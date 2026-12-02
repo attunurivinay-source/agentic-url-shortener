@@ -28,6 +28,22 @@ sys.path.insert(0, str(REPO_ROOT / "orchestrator"))
 from orchestrator.scenarios import SCENARIOS  # noqa: E402
 
 
+def _tools_env() -> dict:
+    """This VM's persistent toolchain lives under ~/workspace/tools (the
+    sandbox wipes /opt and apt installs on restart). Prepend it to PATH so
+    `mvn`/`java` resolve even when the shell does not have them."""
+    import os
+    env = dict(os.environ)
+    tools = Path.home() / "workspace" / "tools"
+    maven_bin = tools / "apache-maven-3.9.9" / "bin"
+    jdk_bin = tools / "jdk-17" / "bin"
+    prepend = [str(p) for p in (maven_bin, jdk_bin) if p.exists()]
+    if prepend:
+        env["PATH"] = os.pathsep.join(prepend + [env.get("PATH", "")])
+        env["JAVA_HOME"] = str(tools / "jdk-17")
+    return env
+
+
 def _run(cmd, **kwargs):
     print("+", " ".join(str(c) for c in cmd))
     return subprocess.run(cmd, **kwargs)
@@ -79,7 +95,7 @@ def main() -> int:
         cmd.append("--auto-approve")
     env = {"PYTHONPATH": str(REPO_ROOT / "orchestrator")}
     import os
-    full_env = dict(os.environ, **env)
+    full_env = dict(_tools_env(), **env)
     result = _run(cmd, cwd=str(REPO_ROOT), env=full_env)
 
     # Verify: the work dir's shortener must match the verify ref exactly.
