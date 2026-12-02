@@ -225,10 +225,10 @@ index 0000000..6f817ec
 +/** One recorded click, as exposed by the analytics endpoint. */
 +public record ClickDto(Instant clickedAt, String userAgent, String referrer) {}
 diff --git a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java b/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
-index 4090e79..e1f4b0c 100644
+index 4090e79..cb4bea2 100644
 --- a/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
 +++ b/shortener/src/test/java/com/schwab/shortener/service/ShortUrlServiceTest.java
-@@ -81,10 +81,16 @@ class ShortUrlServiceTest {
+@@ -81,15 +81,21 @@ class ShortUrlServiceTest {
      }
  
      @Test
@@ -247,6 +247,12 @@ index 4090e79..e1f4b0c 100644
      }
  
      @Test
+     void resolveUnknownCodeIsNotFound() {
+-        assertThatThrownBy(() -> service.resolve("doesnotexist"))
++        assertThatThrownBy(() -> service.resolve("doesnotexist", null, null))
+                 .isInstanceOf(LinkNotFoundException.class);
+     }
+ 
 @@ -99,7 +105,7 @@ class ShortUrlServiceTest {
          created.setExpiresAt(Instant.now().minus(1, ChronoUnit.HOURS));
          repository.save(created);
