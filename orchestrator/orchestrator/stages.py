@@ -503,8 +503,13 @@ async def _smoke_sequence(ctx: RunContext, state: RunState, attempt: int = 1) ->
         return {"ok": False, "detail": f"resolve_url failed: {resolved}"}
     if scenario == "ambiguous":
         # exercise the redirect path so a click is recorded, then check analytics
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
-            await client.get(f"http://localhost:{ctx.port}/{code}")
+        # (trust_env=False: localhost must never go through the sandbox proxy)
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False,
+                                         trust_env=False) as client:
+                await client.get(f"http://localhost:{ctx.port}/{code}")
+        except Exception as exc:
+            return {"ok": False, "detail": f"redirect GET failed: {exc}"}
         analytics = await _mcp_call(ctx, state, "get_analytics", {"code": code})
         if not analytics.get("ok") or analytics.get("totalClicks", 0) < 1:
             return {"ok": False, "detail": f"get_analytics failed: {analytics}"}
@@ -527,12 +532,21 @@ async def test_stage(state: RunState, ctx: RunContext) -> dict:
     for attempt in range(1, 4):
         ctx.metrics.retries += (1 if attempt > 1 else 0)
         try:
+            # return_exceptions: one side failing must not clobber the
+            # other's result (previously an exception here replaced both
+            # results with bare {"ok": False} and hid the real cause).
             suite_result, smoke_result = await asyncio.gather(
                 _mcp_call(ctx, state, "run_tests", {}),
                 _smoke_sequence(ctx, state, attempt),
+                return_exceptions=True,
             )
+            if isinstance(suite_result, BaseException):
+                suite_result = {"ok": False, "error": str(suite_result)}
+            if isinstance(smoke_result, BaseException):
+                smoke_result = {"ok": False, "detail": str(smoke_result)}
         except Exception as exc:
-            suite_result, smoke_result = {"ok": False, "error": str(exc)}, {"ok": False}
+            suite_result, smoke_result = ({"ok": False, "error": str(exc)},
+                                          {"ok": False, "detail": str(exc)})
         suite_ok = bool(suite_result.get("ok"))
         smoke_ok = bool(smoke_result.get("ok"))
         last_detail = (f"attempt {attempt}: mvn test ok={suite_ok}, "
