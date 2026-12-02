@@ -35,7 +35,11 @@ mcp = FastMCP("url-shortener")
 
 
 def _client() -> httpx.Client:
-    return httpx.Client(base_url=BASE_URL, timeout=30.0, follow_redirects=False)
+    # trust_env=False: the server only ever talks to localhost, and the
+    # sandbox proxy env (notably a no_proxy list with bracketed IPv6
+    # entries) makes httpx raise InvalidURL for plain localhost URLs.
+    return httpx.Client(base_url=BASE_URL, timeout=30.0, follow_redirects=False,
+                        trust_env=False)
 
 
 @mcp.tool

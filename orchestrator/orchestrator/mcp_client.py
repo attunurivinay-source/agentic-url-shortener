@@ -6,6 +6,7 @@ shortener service ONLY through this client — never via direct HTTP and
 never via the database.
 """
 
+import asyncio
 import json
 import os
 import sys
@@ -49,8 +50,17 @@ class ShortenerMCP:
 
     async def call(self, tool: str, arguments: dict | None = None) -> dict:
         """Call one MCP tool. Returns the parsed JSON payload (or an error
-        dict). Every call is a tool invocation the orchestrator can audit."""
-        result = await self.session.call_tool(tool, arguments or {})
+        dict). Every call is a tool invocation the orchestrator can audit.
+
+        Bounded: a hung server must not stall a run forever. A timeout is
+        surfaced as an error payload (the caller treats it as a failed
+        verification attempt, which the replan loop can retry).
+        """
+        try:
+            result = await asyncio.wait_for(
+                self.session.call_tool(tool, arguments or {}), timeout=120)
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": f"mcp call to {tool} timed out after 120s"}
         text = ""
         for block in result.content:
             if block.type == "text":

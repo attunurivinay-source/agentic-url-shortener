@@ -414,11 +414,15 @@ async def ensure_service(ctx: RunContext) -> tuple[bool, str]:
     """Build the shortener jar and start it on ctx.port. Returns (ok, detail).
     Idempotent: if the service already answers health checks, it is reused."""
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        # trust_env=False: localhost health checks must never be routed
+        # through the sandbox egress proxy (its no_proxy list can make
+        # httpx raise InvalidURL for plain localhost URLs, and InvalidURL
+        # is not a RequestError, so it would escape this handler).
+        async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
             resp = await client.get(f"http://localhost:{ctx.port}/api/health")
             if resp.status_code == 200:
                 return True, "service already running"
-    except httpx.RequestError:
+    except Exception:
         pass
 
     shortener_dir = ctx.work_dir / "shortener"
@@ -438,11 +442,12 @@ async def ensure_service(ctx: RunContext) -> tuple[bool, str]:
     deadline = time.time() + 90
     while time.time() < deadline:
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            # trust_env=False: see the first health check above.
+            async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
                 resp = await client.get(f"http://localhost:{ctx.port}/api/health")
                 if resp.status_code == 200:
                     return True, "service started"
-        except httpx.RequestError:
+        except Exception:
             pass
         await asyncio.sleep(1)
     return False, "service did not become healthy within 90s"
@@ -462,13 +467,19 @@ def stop_service(ctx: RunContext) -> None:
 # Test stage — parallel verification: test suite AND live smoke checks
 # --------------------------------------------------------------------------
 
-async def _smoke_sequence(ctx: RunContext, state: RunState) -> dict:
+async def _smoke_sequence(ctx: RunContext, state: RunState, attempt: int = 1) -> dict:
     """Live end-to-end check through MCP tools only: create -> resolve ->
-    analytics. Returns {"ok": bool, "detail": str}."""
+    analytics. Returns {"ok": bool, "detail": str}.
+
+    The custom alias is unique per run + attempt: verification retries (and
+    replan cycles, which reuse the live service and its data) would otherwise
+    collide on the fixed alias and fail with 409 on every retry.
+    """
     scenario = state["scenario"]
+    alias = f"demo-{scenario}-{str(state.get('run_id', 'x'))[:8]}-{attempt}"
     created = await _mcp_call(ctx, state, "create_short_url",
                               {"original_url": "https://example.com/schwab-demo",
-                               "custom_alias": f"demo-{scenario}"})
+                               "custom_alias": alias})
     if not created.get("ok"):
         return {"ok": False, "detail": f"create_short_url failed: {created}"}
     code = created["code"]
@@ -503,7 +514,7 @@ async def test_stage(state: RunState, ctx: RunContext) -> dict:
         try:
             suite_result, smoke_result = await asyncio.gather(
                 _mcp_call(ctx, state, "run_tests", {}),
-                _smoke_sequence(ctx, state),
+                _smoke_sequence(ctx, state, attempt),
             )
         except Exception as exc:
             suite_result, smoke_result = {"ok": False, "error": str(exc)}, {"ok": False}
