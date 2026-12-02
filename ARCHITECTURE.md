@@ -78,9 +78,12 @@ a prototype, flagged as a limitation.
   and an exit gate. The Implement stage snapshots every file a change will
   touch before writing; the Test stage verifies in parallel
   (`asyncio.gather`: `mvn test` + live smoke checks through MCP tools).
-- **`llm.py`** — pluggable LLM (Anthropic → OpenAI → deterministic
-  fallback). Keys only from the environment; a failed call falls back
-  instead of failing the run.
+- **`llm.py`** — pluggable LLM (Anthropic → OpenAI → Hugging Face →
+  deterministic fallback). Keys only from the environment; a failed call
+  falls back instead of failing the run. The Hugging Face provider uses
+  the router's OpenAI-compatible endpoint
+  (`https://router.huggingface.co/v1/chat/completions`, default model
+  `Qwen/Qwen2.5-Coder-32B-Instruct`, overridable with `HF_MODEL`).
 - **`guardrails.py`** — URL policy (mirrors the service SSRF guard),
   secret scanning of generated content, change-plan validation (allowed
   roots, forbidden paths), tool-call budget (50/run).
@@ -168,6 +171,14 @@ requirement → design → [approve] → implement → test ──pass──▶ 
   LLM key the Implement stage applies a stored change plan. The
   orchestration (gates, retries, rollback, audit, metrics) is fully live
   either way — but the code-generation claim depends on a key.
+- **Hugging Face provider caveats (honest)**: the free tier is rate
+  limited and serverless Inference Providers can cold-start (first call
+  may take tens of seconds or time out — the run then falls back to the
+  stored plan, it never fails). Some models are gated or Pro-only; the
+  default `Qwen/Qwen2.5-Coder-32B-Instruct` is open and a good fit for
+  this demo (strong code generation), but its output is not Claude/GPT-4
+  class — the Implement stage validates whatever it returns and retries
+  within budget, falling back on failure.
 - **Click-count consistency**: the denormalized counter and the event log
   are updated in one transaction; under concurrent load the counter is the
   read-optimized copy and events are the source of truth.

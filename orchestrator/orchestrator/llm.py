@@ -1,12 +1,17 @@
 """Pluggable LLM client.
 
-If ANTHROPIC_API_KEY is set, calls the Anthropic Messages API; else if
-OPENAI_API_KEY is set, calls OpenAI Chat Completions. If neither is set the
-client reports unavailable and stages fall back to deterministic logic —
-the run stays fully functional, and the fallback is logged (never silent).
+Provider priority: ANTHROPIC_API_KEY (Anthropic Messages API), else
+OPENAI_API_KEY (OpenAI Chat Completions), else HF_API_KEY (or
+HUGGING_FACE_HUB_TOKEN) via Hugging Face's OpenAI-compatible router
+(https://router.huggingface.co/v1/chat/completions, default model
+Qwen/Qwen2.5-Coder-32B-Instruct, overridable with HF_MODEL). If none is
+set the client reports unavailable and stages fall back to deterministic
+logic — the run stays fully functional, and the fallback is logged (never
+silent).
 
 No credentials are ever hardcoded or written to disk. Keys come only from
-the environment. Model can be overridden with LLM_MODEL.
+the environment. Model can be overridden with LLM_MODEL (HF_MODEL wins
+for the Hugging Face provider).
 """
 
 import json
@@ -16,12 +21,16 @@ import httpx
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+HF_URL = "https://router.huggingface.co/v1/chat/completions"
+HF_DEFAULT_MODEL = "Qwen/Qwen2.5-Coder-32B-Instruct"
 
 
 class LLMClient:
     def __init__(self) -> None:
         self.anthropic_key = os.environ.get("ANTHROPIC_API_KEY")
         self.openai_key = os.environ.get("OPENAI_API_KEY")
+        self.hf_key = os.environ.get("HF_API_KEY") or os.environ.get(
+            "HUGGING_FACE_HUB_TOKEN")
         self.model = os.environ.get("LLM_MODEL")
         if self.anthropic_key:
             self.provider = "anthropic"
@@ -29,6 +38,10 @@ class LLMClient:
         elif self.openai_key:
             self.provider = "openai"
             self.model = self.model or "gpt-4o-mini"
+        elif self.hf_key:
+            self.provider = "huggingface"
+            self.model = (os.environ.get("HF_MODEL") or self.model
+                          or HF_DEFAULT_MODEL)
         else:
             self.provider = None
 
@@ -45,6 +58,8 @@ class LLMClient:
         try:
             if self.provider == "anthropic":
                 return self._anthropic(prompt, system, max_tokens)
+            if self.provider == "huggingface":
+                return self._huggingface(prompt, system, max_tokens)
             return self._openai(prompt, system, max_tokens)
         except Exception as exc:  # network / auth / rate limit — fall back
             print(f"[llm] {self.provider} call failed ({exc}); using deterministic fallback")
@@ -66,14 +81,25 @@ class LLMClient:
         return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
 
     def _openai(self, prompt: str, system: str | None, max_tokens: int) -> str:
+        return self._openai_compatible(OPENAI_URL, self.openai_key,
+                                       prompt, system, max_tokens)
+
+    def _huggingface(self, prompt: str, system: str | None,
+                     max_tokens: int) -> str:
+        """Hugging Face router, OpenAI-compatible chat completions."""
+        return self._openai_compatible(HF_URL, self.hf_key,
+                                       prompt, system, max_tokens)
+
+    def _openai_compatible(self, url: str, key: str, prompt: str,
+                           system: str | None, max_tokens: int) -> str:
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
         with httpx.Client(timeout=120.0) as client:
-            resp = client.post(OPENAI_URL, json={
+            resp = client.post(url, json={
                 "model": self.model, "messages": messages, "max_tokens": max_tokens,
-            }, headers={"Authorization": f"Bearer {self.openai_key}"})
+            }, headers={"Authorization": f"Bearer {key}"})
             resp.raise_for_status()
         data = resp.json()
         return data["choices"][0]["message"]["content"]

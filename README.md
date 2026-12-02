@@ -64,12 +64,28 @@ Without an API key the agent runs **deterministic change plans** (stored
 patches / reference implementation) and the full lifecycle still works —
 every run logs that the fallback is active. With a key, the Implement stage
 asks the model to generate the change and validates it (bounded retries,
-stored patch as fallback):
+stored patch as fallback). Provider priority: Anthropic → OpenAI →
+Hugging Face → deterministic fallback.
 
 ```bash
 export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY=...
 # optional: export LLM_MODEL=claude-sonnet-4-20250514
 ```
+
+**Hugging Face (free option):** create a free account and a read token at
+https://huggingface.co/settings/tokens, then:
+
+```bash
+export HF_API_KEY=...          # or HUGGING_FACE_HUB_TOKEN=...
+# optional: export HF_MODEL=Qwen/Qwen2.5-Coder-32B-Instruct  (the default)
+```
+
+Honest caveats: the free tier is rate limited, serverless models can
+cold-start (a slow first call falls back to the stored plan, the run never
+fails), and some models are gated or Pro-only. The default
+`Qwen/Qwen2.5-Coder-32B-Instruct` is open, good at code generation, and a
+solid fit for this demo — just not Claude/GPT-4 class, so generated
+changes are validated and retried like any other provider's.
 
 Keys come only from the environment. Nothing in this repo contains, or
 ever writes, a credential.
