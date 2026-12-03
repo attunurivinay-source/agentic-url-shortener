@@ -1,6 +1,6 @@
 # Agentic Software Engineering System — URL Shortener
 
-Take-home assignment (Charles Schwab, via Randstad Digital / RITS): build a
+ Build a
 working URL shortener prototype **plus** an agentic SDLC orchestration layer
 that builds it — requirement → design → implementation → testing →
 documentation → release readiness — with human approval checkpoints,
