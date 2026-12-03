@@ -22,9 +22,12 @@ observability.
 Prerequisites: Java 17+, Maven 3.9+, Python 3.11+.
 
 ```bash
-# 1. Python environment
-python3 -m venv .venv && .venv/bin/pip install -r orchestrator/requirements.txt \
-    -r mcp-server/requirements.txt pytest httpx
+# 1. Python environment (PowerShell)
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r orchestrator/requirements.txt `
+  -r mcp-server/requirements.txt pytest httpx
+
+# POSIX shells: use .venv/bin/python instead of .\.venv\Scripts\python.exe
 
 # 2. Shortener service (terminal 1)
 cd shortener && mvn spring-boot:run
@@ -32,7 +35,12 @@ cd shortener && mvn spring-boot:run
 
 # 3. Tests
 cd shortener && mvn test            # Java unit + integration tests
-.venv/bin/python -m pytest tests/ -q   # Python unit + MCP protocol tests
+
+# PowerShell, from the repository root
+.\.venv\Scripts\python.exe -m pytest tests/ -q
+
+# POSIX shells, from the repository root
+.venv/bin/python -m pytest tests/ -q
 ```
 
 ## Run the three scenarios end-to-end
@@ -41,9 +49,12 @@ Each scenario runs the full agent lifecycle in a scratch directory and
 verifies the result against the expected end state:
 
 ```bash
-.venv/bin/python scenarios/run_scenario.py greenfield    # build from scratch
-.venv/bin/python scenarios/run_scenario.py brownfield    # add 30-day expiry
-.venv/bin/python scenarios/run_scenario.py ambiguous     # "make links better"
+# PowerShell
+.\.venv\Scripts\python.exe scenarios/run_scenario.py greenfield
+.\.venv\Scripts\python.exe scenarios/run_scenario.py brownfield
+.\.venv\Scripts\python.exe scenarios/run_scenario.py ambiguous
+
+# POSIX shells: replace the executable with .venv/bin/python
 ```
 
 Artifacts land in `scenarios/output/<name>/run/` (`SUMMARY.md`, `DESIGN.md`,

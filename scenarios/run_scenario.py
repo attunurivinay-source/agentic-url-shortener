@@ -17,6 +17,8 @@ Usage (from the repo root):
 """
 
 import argparse
+import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -47,6 +49,27 @@ def _tools_env() -> dict:
 def _run(cmd, **kwargs):
     print("+", " ".join(str(c) for c in cmd))
     return subprocess.run(cmd, **kwargs)
+
+
+def _directory_differences(left: Path, right: Path) -> list[str]:
+    """Return relative paths whose contents differ, ignoring generated data."""
+    def files_under(root: Path) -> dict[Path, Path]:
+        return {
+            path.relative_to(root): path
+            for path in root.rglob("*")
+            if path.is_file()
+            and not {"data", "target"}.intersection(path.relative_to(root).parts)
+        }
+
+    left_files = files_under(left)
+    right_files = files_under(right)
+    differences = [str(path) for path in left_files.keys() - right_files.keys()]
+    differences.extend(str(path) for path in right_files.keys() - left_files.keys())
+    differences.extend(
+        str(path) for path in left_files.keys() & right_files.keys()
+        if left_files[path].read_bytes() != right_files[path].read_bytes()
+    )
+    return sorted(differences)
 
 
 def _git_archive(ref: str, dest: Path, paths: list[str] | None = None) -> None:
@@ -81,7 +104,7 @@ def main() -> int:
     print(f"=== scenario: {args.scenario} — {scenario['title']} ===")
     for d in (work_dir, verify_dir):
         if d.exists():
-            subprocess.run(["rm", "-rf", str(d)])
+            shutil.rmtree(d)
     _git_archive(scenario["base_ref"], work_dir)
     _git_archive(scenario["verify_ref"], verify_dir, ["shortener"])
 
@@ -94,24 +117,24 @@ def main() -> int:
     if not args.interactive:
         cmd.append("--auto-approve")
     env = {"PYTHONPATH": str(REPO_ROOT / "orchestrator")}
-    import os
     full_env = dict(_tools_env(), **env)
     result = _run(cmd, cwd=str(REPO_ROOT), env=full_env)
+    if result.returncode != 0:
+        return result.returncode
 
     # Verify: the work dir's shortener must match the verify ref exactly.
-    diff = subprocess.run(
-        ["diff", "-r", "--exclude=data", "--exclude=target",
-         str(work_dir / "shortener"), str(verify_dir / "shortener")],
-        capture_output=True, text=True)
-    if diff.returncode == 0:
+    differences = _directory_differences(
+        work_dir / "shortener", verify_dir / "shortener")
+    if not differences:
         print("VERIFY OK: work-dir shortener matches the expected end state")
     else:
         print("VERIFY FAILED: work-dir shortener differs from expected end state")
-        print(diff.stdout[:3000])
+        print("\n".join(differences[:100]))
         return 1
 
     if not args.keep:
-        subprocess.run(["rm", "-rf", str(work_dir), str(verify_dir)])
+        shutil.rmtree(work_dir)
+        shutil.rmtree(verify_dir)
     print(f"artifacts: {run_dir}")
     return result.returncode
 
