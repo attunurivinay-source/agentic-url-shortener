@@ -41,6 +41,25 @@ def test_change_plan_rejects_forbidden_paths(tmp_path):
     assert not ok
 
 
+def test_generated_patch_paths_must_stay_in_allowed_roots():
+    ok, problems = guardrails.validate_patch_text(
+        "diff --git a/shortener/src/A.java b/shortener/src/A.java\n"
+        "+++ b/shortener/src/A.java\n")
+    assert ok
+    ok, problems = guardrails.validate_patch_text(
+        "diff --git a/README.md b/README.md\n+++ b/README.md\n")
+    assert not ok
+    assert "outside allowed roots" in problems[0]
+
+
+def test_generated_patch_rejects_traversal_and_absolute_paths():
+    for path in ("shortener/../../outside.txt", "/tmp/outside.txt",
+                 r"shortener\..\outside.txt"):
+        ok, problems = guardrails.validate_patch_text(f"+++ b/{path}\n")
+        assert not ok
+        assert problems
+
+
 def test_tool_budget():
     assert guardrails.check_tool_budget(10)[0]
     assert not guardrails.check_tool_budget(50)[0]

@@ -7,6 +7,7 @@ service enforces the same URL rules again server-side).
 
 import re
 from pathlib import Path
+from pathlib import PurePosixPath
 
 # --- URL policy (mirrors the service-side SSRF guard) -----------------------
 _PRIVATE_HOST = re.compile(
@@ -46,6 +47,32 @@ ALLOWED_CHANGE_ROOTS = ("shortener/", "scenarios/output/")
 FORBIDDEN_PATHS = (".env", "credentials", ".ssh/", "id_rsa", ".pem", ".key")
 
 
+def validate_patch_text(text: str, allowed_roots: tuple[str, ...] =
+                        ALLOWED_CHANGE_ROOTS) -> tuple[bool, list[str]]:
+    """Validate every destination path in a unified patch before applying it."""
+    problems = []
+    paths = [line[len("+++ b/"):].strip()
+             for line in text.splitlines() if line.startswith("+++ b/")]
+    if not paths:
+        return False, ["patch contains no destination files"]
+
+    for raw_path in paths:
+        path = PurePosixPath(raw_path)
+        normalized = path.as_posix()
+        if path.is_absolute() or ".." in path.parts or "\\" in raw_path:
+            problems.append(f"patch path escapes workspace: {raw_path}")
+            continue
+        if not any(normalized.startswith(root) for root in allowed_roots):
+            problems.append(f"patch path is outside allowed roots: {raw_path}")
+        if any(fragment in normalized for fragment in FORBIDDEN_PATHS):
+            problems.append(f"patch touches forbidden path fragment: {raw_path}")
+
+    found = scan_for_secrets(text)
+    if found:
+        problems.append(f"patch contains secret-like content: {found}")
+    return not problems, problems
+
+
 def check_change_plan(plan: dict, repo_root: str) -> tuple[bool, list[str]]:
     """Validate a change plan before the Implement stage touches the disk."""
     problems = []
@@ -61,12 +88,8 @@ def check_change_plan(plan: dict, repo_root: str) -> tuple[bool, list[str]]:
             problems.append(f"patch file does not exist: {patch}")
         else:
             text = patch.read_text(errors="replace")
-            for forbidden in FORBIDDEN_PATHS:
-                if forbidden in text:
-                    problems.append(f"patch touches forbidden path fragment: {forbidden}")
-            found = scan_for_secrets(text)
-            if found:
-                problems.append(f"patch contains secret-like content: {found}")
+            valid, patch_problems = validate_patch_text(text)
+            problems.extend(patch_problems)
     if kind == "materialize":
         source_ref = plan.get("source_ref", "")
         if not source_ref:

@@ -20,6 +20,7 @@ Configuration (env):
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -94,18 +95,36 @@ def health_check() -> str:
         return json.dumps({"ok": False, "error": f"service unreachable: {exc}"})
 
 
+def _maven_test_invocation(maven_executable: str,
+                           windows: bool | None = None) -> tuple[object, bool]:
+    """Return a subprocess command and shell flag for the platform."""
+    if windows is None:
+        windows = os.name == "nt"
+    if windows and maven_executable.lower().endswith((".cmd", ".bat")):
+        return f'"{maven_executable}" -q test', True
+    return [maven_executable, "-q", "test"], False
+
+
 @mcp.tool
 def run_tests() -> str:
     """Run the shortener's unit + integration test suite (`mvn -q test`).
     Bounded to 300s. Returns pass/fail plus the tail of the output."""
+    maven_executable = shutil.which("mvn")
+    if not maven_executable:
+        return json.dumps({
+            "ok": False,
+            "error": "mvn not found on PATH; set MAVEN_HOME and add its bin directory",
+        })
+    command, use_shell = _maven_test_invocation(maven_executable)
     try:
         proc = subprocess.run(
-            ["mvn", "-q", "test"],
+            command,
             cwd=str(SHORTENER_DIR),
             capture_output=True, text=True, timeout=300,
+            shell=use_shell,
         )
-    except FileNotFoundError:
-        return json.dumps({"ok": False, "error": "mvn not found on PATH"})
+    except FileNotFoundError as exc:
+        return json.dumps({"ok": False, "error": f"could not launch Maven: {exc}"})
     except subprocess.TimeoutExpired:
         return json.dumps({"ok": False, "error": "mvn test timed out after 300s"})
     tail = (proc.stdout + proc.stderr)[-3000:]

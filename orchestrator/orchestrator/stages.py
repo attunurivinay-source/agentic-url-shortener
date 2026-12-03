@@ -11,9 +11,11 @@ calls the service's REST API directly and never touches the database.
 """
 
 import asyncio
+import io
 import json
 import os
 import subprocess
+import tarfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +28,9 @@ from .llm import LLMClient
 from .mcp_client import ShortenerMCP
 from .metrics import RunMetrics
 from .scenarios import SCENARIOS
-from .state import RunState, audit_event, decision, ready_tasks, topological_order
+from .state import (RunState, audit_event, decision,
+                    stage_depends_on, validate_lifecycle_graph)
+from .workspace_transaction import create_snapshot, restore_snapshot
 
 VAGUE_WORDS = ("better", "improve", "faster", "nice", "good", "optimise",
                "optimize", "enhance", "improvement", "stuff", "things")
@@ -51,9 +55,12 @@ class RunContext:
 
 def _mark_tasks_done(state: RunState, stage_name: str) -> list:
     tasks = [dict(t) for t in state.get("tasks", [])]
-    for task in tasks:
-        if task.get("stage") == stage_name and task.get("status") != "done":
+    done = {task["id"] for task in tasks if task.get("status") == "done"}
+    for task in validate_lifecycle_graph(tasks):
+        if (task.get("stage") == stage_name
+                and all(dependency in done for dependency in task.get("depends_on", []))):
             task["status"] = "done"
+            done.add(task["id"])
     return tasks
 
 
@@ -70,26 +77,15 @@ def _detect_ambiguities(requirement: str) -> list[str]:
     return found
 
 
-def _snapshot_files(work_dir: Path, patch_path: Path) -> dict:
-    """Read the current contents of every file a patch will touch, so a
-    failed change can be rolled back exactly."""
-    snapshot = {}
-    for line in patch_path.read_text().splitlines():
-        if line.startswith("+++ b/"):
-            rel = line[len("+++ b/"):].strip()
-            target = work_dir / rel
-            snapshot[rel] = target.read_text() if target.exists() else None
-    return snapshot
-
-
-def _restore_snapshot(work_dir: Path, snapshot: dict) -> None:
-    for rel, content in snapshot.items():
-        target = work_dir / rel
-        if content is None:
-            target.unlink(missing_ok=True)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content)
+def _parse_json_object(text: str) -> dict:
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("planner response did not contain a JSON object")
+    parsed = json.loads(text[start:end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("planner response must be a JSON object")
+    return parsed
 
 
 def _patch_files(patch_path: Path) -> list[str]:
@@ -118,14 +114,78 @@ async def _mcp_call(ctx: RunContext, state: RunState, tool: str,
 
 async def requirement_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("requirement")
-    scenario = SCENARIOS[state["scenario"]]
+    print("[stage] requirement: analyzing request (LLM calls may take up to 120s)", flush=True)
+    scenario = ctx.scenario_def or SCENARIOS.get(state["scenario"], {})
     raw = state["requirement_raw"]
     ambiguities = _detect_ambiguities(raw)
     questions = list(scenario.get("clarifying_questions", []))
     assumptions = list(scenario.get("assumptions", []))
     normalized = scenario.get("normalized_requirement", raw)
+    acceptance = list(scenario.get("acceptance", []))
 
-    if ctx.llm.available:
+    if state["scenario"] == "custom":
+        if not ctx.llm.available:
+            ctx.metrics.stage_end("requirement", False)
+            return {"status": "FAILED",
+                    "error": "custom requirements need an LLM provider; no files were changed",
+                    "audit": [audit_event("requirement", "custom-plan-unavailable",
+                                          "no LLM provider configured; safe stop") ]}
+        prompt = (
+            "Analyze the user's software requirement. Return one JSON object with "
+            "normalized (string), ambiguities (array of strings), questions "
+            "(array of strings), assumptions (array of strings), acceptance "
+            "(array of measurable strings), and tasks (array of objects with id, "
+            "title, stage, depends_on). Allowed stages: requirement, design, "
+            "implement, test, document, release. Make a dependency graph with "
+            "at least one task for every stage and no shell commands.\n\n"
+            f"Requirement:\n{raw}"
+        )
+        text = ctx.llm.complete(prompt, system="You are a cautious software delivery planner.",
+                                max_tokens=5000)
+        if not text:
+            detail = getattr(ctx.llm, "last_error", None) or "provider returned no response"
+            ctx.metrics.stage_end("requirement", False)
+            return {"status": "FAILED",
+                    "error": f"custom requirement planning failed: {detail}",
+                    "audit": [audit_event("requirement", "custom-plan-provider-failed",
+                                          detail)]}
+        try:
+            parsed = _parse_json_object(text)
+            normalized = parsed.get("normalized")
+            if not isinstance(normalized, str) or not normalized.strip():
+                raise ValueError("normalized requirement must be a non-empty string")
+            for key in ("ambiguities", "questions", "assumptions", "acceptance"):
+                values = parsed.get(key)
+                if not isinstance(values, list) or any(
+                        not isinstance(item, str) or not item.strip()
+                        for item in values):
+                    raise ValueError(f"{key} must be an array of non-empty strings")
+            raw_tasks = parsed.get("tasks")
+            if not isinstance(raw_tasks, list):
+                raise ValueError("tasks must be an array")
+            ambiguities = list(parsed["ambiguities"])
+            questions = list(parsed["questions"])
+            assumptions = list(parsed["assumptions"])
+            acceptance = list(parsed["acceptance"])
+            tasks = [dict(task, status="pending") for task in raw_tasks]
+            order = validate_lifecycle_graph(tasks)
+            required_stages = {"requirement", "design", "implement", "test",
+                               "document", "release"}
+            if not required_stages.issubset({task["stage"] for task in tasks}):
+                raise ValueError("task graph must include every lifecycle stage")
+        except (ValueError, KeyError, TypeError) as exc:
+            ctx.metrics.stage_end("requirement", False)
+            return {"status": "FAILED", "error": f"invalid custom plan: {exc}",
+                    "audit": [audit_event("requirement", "custom-plan-invalid", str(exc))]}
+    else:
+        tasks = [dict(t) for t in scenario["tasks"]]
+        try:
+            order = [t["id"] for t in validate_lifecycle_graph(tasks)]
+        except ValueError as exc:
+            return {"status": "FAILED", "error": str(exc),
+                    "audit": [audit_event("requirement", "task-graph-invalid", str(exc))]}
+
+    if state["scenario"] != "custom" and ctx.llm.available:
         prompt = (
             "Analyse this software requirement and return JSON with keys "
             "ambiguities (list of strings), questions (list of strings), "
@@ -142,13 +202,6 @@ async def requirement_stage(state: RunState, ctx: RunContext) -> dict:
             except (ValueError, json.JSONDecodeError):
                 pass  # fall back to the deterministic analysis above
 
-    tasks = [dict(t) for t in scenario["tasks"]]
-    try:
-        order = [t["id"] for t in topological_order(tasks)]
-    except ValueError as exc:
-        return {"status": "FAILED", "error": str(exc),
-                "audit": [audit_event("requirement", "task-graph-invalid", str(exc))]}
-
     audit = [
         audit_event("requirement", "started", f"raw: {raw!r}"),
         audit_event("requirement", "ambiguities", f"{len(ambiguities)} found"),
@@ -160,6 +213,7 @@ async def requirement_stage(state: RunState, ctx: RunContext) -> dict:
     return {
         "current_stage": "requirement",
         "normalized_requirement": normalized,
+        "acceptance": acceptance,
         "ambiguities": ambiguities,
         "questions": questions,
         "assumptions": assumptions,
@@ -216,7 +270,11 @@ _DESIGN_TEMPLATES = {
 
 async def design_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("design")
-    template = _DESIGN_TEMPLATES[state["scenario"]]
+    print("[stage] design: preparing design and implementation proposal", flush=True)
+    template = _DESIGN_TEMPLATES.get(state["scenario"], {
+        "components": [], "apis": [], "data_model": [],
+        "decisions": [], "risks": [],
+    })
     design = {key: list(value) for key, value in template.items()}
 
     if ctx.llm.available:
@@ -236,9 +294,53 @@ async def design_stage(state: RunState, ctx: RunContext) -> dict:
 
     secrets = scan_text = guardrails.scan_for_secrets(json.dumps(design))
     if secrets:
+        ctx.metrics.stage_end("design", False)
         return {"status": "FAILED", "error": f"design contains secret-like content: {secrets}",
                 "audit": [audit_event("design", "guardrail-failed", str(secrets))]}
     _ = scan_text
+
+    proposal_fields = {}
+    if state["change_plan"]["kind"] in ("patch", "llm_patch"):
+        if ctx.llm.available:
+            print("[stage] design: requesting code diff from LLM (timeout up to 120s)",
+                  flush=True)
+        generated = (_llm_patch(ctx, {**state, "design": design})
+                     if ctx.llm.available else None)
+        if state["scenario"] == "custom" and not generated:
+            ctx.metrics.stage_end("design", False)
+            return {"status": "FAILED",
+                    "error": "LLM did not produce a valid implementation diff; no files were changed",
+                    "audit": [audit_event("design", "implementation-proposal-invalid",
+                                          "no applicable proposal") ]}
+        if generated is None:
+            patch_path = Path(state["repo_root"]) / state["change_plan"]["patch"]
+            generated = patch_path.read_text(errors="replace")
+        valid, problems = guardrails.validate_patch_text(
+            generated, allowed_roots=("shortener/",))
+        if not valid:
+            ctx.metrics.stage_end("design", False)
+            return {"status": "FAILED", "error": "; ".join(problems),
+                    "audit": [audit_event("design", "implementation-proposal-rejected",
+                                          "; ".join(problems))]}
+        proposal_path = ctx.run_dir / "proposal.patch"
+        proposal_path.write_text(generated)
+        if not _check_apply(ctx.work_dir, proposal_path):
+            ctx.metrics.stage_end("design", False)
+            return {"status": "FAILED",
+                    "error": "generated diff does not apply cleanly to the selected work directory",
+                    "audit": [audit_event("design", "implementation-proposal-rejected",
+                                          "git apply --check failed") ]}
+        task_lines = "\n".join(
+            f"- {task['title']} ({task['stage']})" for task in state.get("tasks", []))
+        proposal_fields = {
+            "proposed_patch": generated,
+            "proposal_summary": (
+                f"Requirement: {state['normalized_requirement']}\n"
+                f"Acceptance:\n" + "\n".join(
+                    f"- {item}" for item in state.get("acceptance", [])) + "\n"
+                f"Tasks:\n{task_lines}\n"
+                f"Changed paths: {', '.join(path for path in _patch_files(proposal_path))}"),
+        }
 
     audit = [
         audit_event("design", "started", f"{len(design['components'])} components"),
@@ -248,6 +350,7 @@ async def design_stage(state: RunState, ctx: RunContext) -> dict:
     return {
         "current_stage": "design",
         "design": design,
+        **proposal_fields,
         "tasks": _mark_tasks_done(state, "design"),
         "decisions": [decision("agent", "design approved for implementation",
                                f"{len(design['decisions'])} design decisions recorded")],
@@ -267,21 +370,24 @@ def make_approval_node(ctx: RunContext, action: str, summary: str):
 
     async def node(state: RunState) -> dict:
         ctx.metrics.approvals += 1
+        gate_summary = state.get("proposal_summary") or summary
+        proposal = state.get("proposed_patch", "") if action == "apply-change-plan" else ""
         if state.get("auto_approve"):
             return {
                 "approved": True,
                 "approvals": [{
                     "action": action, "by": "auto-approve (demo mode)",
-                    "summary": summary, "ts": time.time(),
+                    "summary": gate_summary, "ts": time.time(),
                 }],
                 "audit": [audit_event("approval", f"auto-approved: {action}",
                                       "demo mode — recorded, not silent")],
             }
-        approved = interrupt({"action": action, "summary": summary})
+        approved = interrupt({"action": action, "summary": gate_summary,
+                      "diff": proposal})
         if approved:
             return {
                 "approved": True,
-                "approvals": [{"action": action, "by": "human", "summary": summary,
+                "approvals": [{"action": action, "by": "human", "summary": gate_summary,
                                "ts": time.time()}],
                 "audit": [audit_event("approval", f"approved: {action}", "human approval")],
             }
@@ -301,51 +407,79 @@ def make_approval_node(ctx: RunContext, action: str, summary: str):
 
 async def implement_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("implement")
+    print("[stage] implement: validating and applying approved change", flush=True)
     plan = state["change_plan"]
     work_dir = Path(state["work_dir"])
-    ok, problems = guardrails.check_change_plan(plan, state["repo_root"])
+    kind = plan["kind"]
+    if kind == "llm_patch":
+        ok, problems = bool(state.get("proposed_patch")), []
+        if not ok:
+            problems = ["approved implementation proposal is missing"]
+    else:
+        ok, problems = guardrails.check_change_plan(plan, state["repo_root"])
     if not ok:
+        ctx.metrics.stage_end("implement", False)
         return {"status": "FAILED", "error": "; ".join(problems),
                 "audit": [audit_event("implement", "guardrail-failed", "; ".join(problems))]}
 
-    kind = plan["kind"]
     audit = [audit_event("implement", "started", f"change plan kind={kind}")]
     snapshot: dict = {}
     changed: list[str] = []
+    backup_dir = Path(state["run_dir"]) / ".rollback-snapshot"
 
     try:
-        if kind == "patch":
-            stored_patch = Path(state["repo_root"]) / plan["patch"]
+        if kind in ("patch", "llm_patch"):
+            stored_patch = (Path(state["repo_root"]) / plan["patch"]
+                            if kind == "patch" else None)
             # LLM mode: let the model generate the patch first; the stored
             # patch is the fallback when no key is configured or generation
             # fails. The snapshot is taken BEFORE any apply, from the union
             # of files either patch could touch, so rollback always restores
             # exactly what was changed (git apply itself is atomic).
             candidate_patch = None
-            if ctx.llm.available:
+            if state.get("proposed_patch"):
+                candidate_patch = Path(state["run_dir"]) / "proposal.patch"
+                candidate_patch.write_text(state["proposed_patch"])
+            elif ctx.llm.available:
                 generated = _llm_patch(ctx, state)
                 if generated:
                     candidate_patch = Path(state["run_dir"]) / "generated.patch"
                     candidate_patch.write_text(generated)
-            snapshot = dict(_snapshot_files(work_dir, stored_patch))
+            candidates = []
             if candidate_patch is not None:
-                snapshot.update(_snapshot_files(work_dir, candidate_patch))
-            applied_from = "stored patch"
-            if candidate_patch is not None and _try_apply(work_dir, candidate_patch):
-                effective_patch = candidate_patch
-                applied_from = "LLM-generated patch"
-            else:
-                effective_patch = stored_patch
-                if candidate_patch is not None:
+                candidates.append((candidate_patch, "LLM-generated patch"))
+            if stored_patch is not None:
+                candidates.append((stored_patch, "stored patch"))
+            effective_patch = None
+            applied_from = ""
+            for patch_path, source in candidates:
+                valid, patch_problems = guardrails.validate_patch_text(
+                    patch_path.read_text(errors="replace"),
+                    allowed_roots=("shortener/",))
+                if not valid or not _check_apply(work_dir, patch_path):
                     audit.append(audit_event(
-                        "implement", "llm-patch-rejected",
-                        "generated patch did not apply; falling back to stored patch"))
-                if not _try_apply(work_dir, effective_patch):
-                    raise RuntimeError(f"git apply failed for {effective_patch}")
+                        "implement", "patch-rejected",
+                        "; ".join(patch_problems) if not valid
+                        else f"{source} does not apply cleanly"))
+                    if kind == "llm_patch":
+                        break
+                    continue
+                if not snapshot:
+                    manifest = create_snapshot(work_dir, backup_dir)
+                    snapshot = {"backup_dir": str(backup_dir), "manifest": manifest}
+                if _try_apply(work_dir, patch_path):
+                    effective_patch = patch_path
+                    applied_from = source
+                    break
+                restore_snapshot(backup_dir, work_dir, snapshot["manifest"])
+            if effective_patch is None:
+                raise RuntimeError("no approved patch could be applied")
             changed = _patch_files(effective_patch)
             audit.append(audit_event("implement", "patch-applied",
                                      f"{applied_from}: {len(changed)} files"))
         elif kind == "materialize":
+            manifest = create_snapshot(work_dir, backup_dir)
+            snapshot = {"backup_dir": str(backup_dir), "manifest": manifest}
             source_ref = plan["source_ref"]
             result = subprocess.run(
                 ["git", "-C", state["repo_root"], "archive", source_ref, "shortener"],
@@ -353,15 +487,14 @@ async def implement_stage(state: RunState, ctx: RunContext) -> dict:
             if result.returncode != 0:
                 raise RuntimeError(f"git archive {source_ref} failed: "
                                    f"{result.stderr.decode(errors='replace')[:500]}")
-            proc = subprocess.run(["tar", "-x", "-C", str(work_dir)],
-                                  input=result.stdout, capture_output=True, timeout=60)
-            if proc.returncode != 0:
-                raise RuntimeError("failed to extract reference implementation")
+            with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+                archive.extractall(path=work_dir)
             changed = ["shortener/ (materialized from reference implementation)"]
             audit.append(audit_event("implement", "materialized",
                                      f"reference implementation from {source_ref}"))
     except Exception as exc:
         ctx.metrics.record_failure()
+        ctx.metrics.stage_end("implement", False)
         return {"status": "FAILED", "error": f"implement failed: {exc}",
                 "snapshot": snapshot,
                 "audit": audit + [audit_event("implement", "failed", str(exc))]}
@@ -371,6 +504,8 @@ async def implement_stage(state: RunState, ctx: RunContext) -> dict:
         "current_stage": "implement",
         "snapshot": snapshot,
         "changed_files": changed,
+        "proposed_patch": (effective_patch.read_text(errors="replace")
+                   if kind in ("patch", "llm_patch") else ""),
         "tasks": _mark_tasks_done(state, "implement"),
         "decisions": [decision("agent", "change applied",
                                f"{kind} plan applied; {len(changed)} files changed")],
@@ -396,13 +531,29 @@ def _try_apply(work_dir: Path, patch_path: Path) -> bool:
     return proc.returncode == 0
 
 
+def _check_apply(work_dir: Path, patch_path: Path) -> bool:
+    root = work_dir.resolve()
+    for line in patch_path.read_text(errors="replace").splitlines():
+        if not line.startswith("+++ b/"):
+            continue
+        target = (root / line[len("+++ b/"):].strip()).resolve()
+        if not target.is_relative_to(root):
+            return False
+    env = dict(os.environ)
+    env["GIT_CEILING_DIRECTORIES"] = str(work_dir.parent)
+    proc = subprocess.run(["git", "apply", "--check", str(patch_path)],
+                          cwd=str(work_dir), capture_output=True, timeout=60,
+                          env=env)
+    return proc.returncode == 0
+
+
 def _llm_patch(ctx: RunContext, state: RunState) -> str | None:
     """Ask the LLM to produce the unified diff for this scenario's change.
     Returns the patch text, or None when generation is unavailable/invalid."""
     prompt = (
-        "You are implementing a change to a Java Spring Boot URL shortener. "
-        "Produce ONLY a unified git diff (paths like shortener/src/...) that "
-        "implements this requirement. No explanation, no markdown fences.\n\n"
+        "You are implementing a change to this Java Spring Boot URL shortener. "
+        "Produce ONLY a unified git diff. Every destination path must be under "
+        "shortener/. Do not include shell commands, explanations, or markdown fences.\n\n"
         f"Requirement: {state['normalized_requirement']}\n\n"
         f"Design: {json.dumps(state.get('design', {}), indent=2)}"
     )
@@ -414,6 +565,27 @@ def _llm_patch(ctx: RunContext, state: RunState) -> str | None:
     if "diff --git" not in text:
         return None
     if guardrails.scan_for_secrets(text):
+        return None
+    return text
+
+
+def _llm_replan_patch(ctx: RunContext, state: RunState) -> str | None:
+    prompt = (
+        "Revise the implementation after the previous attempt failed validation. "
+        "Return ONLY a unified git diff with every destination under shortener/. "
+        "Do not repeat the previous diff unchanged. Do not output shell commands, "
+        "explanations, or markdown fences.\n\n"
+        f"Requirement: {state['normalized_requirement']}\n\n"
+        f"Failure evidence: {state.get('error', 'validation failed')}\n\n"
+        f"Design: {json.dumps(state.get('design', {}), indent=2)}\n\n"
+        f"Previous diff:\n{state.get('proposed_patch', '')}"
+    )
+    text = ctx.llm.complete(prompt, system="You revise code changes using test evidence.",
+                            max_tokens=6000)
+    if not text:
+        return None
+    text = text.strip()
+    if "diff --git" not in text or guardrails.scan_for_secrets(text):
         return None
     return text
 
@@ -518,6 +690,7 @@ async def _smoke_sequence(ctx: RunContext, state: RunState, attempt: int = 1) ->
 
 async def test_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("test")
+    print("[stage] test: starting Maven tests and live MCP checks", flush=True)
     audit = [audit_event("test", "started", "parallel: mvn test + live smoke via MCP")]
     ok, detail = await ensure_service(ctx)
     if not ok:
@@ -549,8 +722,12 @@ async def test_stage(state: RunState, ctx: RunContext) -> dict:
                                           {"ok": False, "detail": str(exc)})
         suite_ok = bool(suite_result.get("ok"))
         smoke_ok = bool(smoke_result.get("ok"))
+        suite_error = suite_result.get("error")
         last_detail = (f"attempt {attempt}: mvn test ok={suite_ok}, "
                        f"smoke ok={smoke_ok} ({smoke_result.get('detail', '')})")
+        if suite_error:
+            last_detail += f" (mvn error: {suite_error[:300]})"
+        print(f"[stage] test: {last_detail}", flush=True)
         audit.append(audit_event("test", f"attempt-{attempt}", last_detail))
         if suite_ok and smoke_ok:
             passed = True
@@ -558,6 +735,8 @@ async def test_stage(state: RunState, ctx: RunContext) -> dict:
         await asyncio.sleep(2 * attempt)  # bounded backoff
 
     if passed:
+        if state.get("replans", 0):
+            ctx.metrics.record_recovery()
         ctx.metrics.stage_end("test", True)
         ctx.metrics.record_recovery()
         return {
@@ -582,10 +761,12 @@ async def test_stage(state: RunState, ctx: RunContext) -> dict:
 
 async def document_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("document")
+    print("[stage] document: writing run reports", flush=True)
     run_dir = Path(state["run_dir"])
     design = state.get("design", {})
+    scenario = ctx.scenario_def or SCENARIOS.get(state["scenario"], {})
     summary = (
-        f"# Engineering Summary — {SCENARIOS[state['scenario']]['title']}\n\n"
+        f"# Engineering Summary — {scenario.get('title', state['scenario'])}\n\n"
         f"Run: `{state['run_id']}`\n\n"
         f"## Requirement (normalized)\n\n{state['normalized_requirement']}\n\n"
         f"## Ambiguities & assumptions\n\n"
@@ -600,15 +781,16 @@ async def document_stage(state: RunState, ctx: RunContext) -> dict:
         + "\n## Changed files\n\n"
         + "".join(f"- {f}\n" for f in state.get("changed_files", []))
         + "\n## Validation\n\n"
-        + "".join(f"- {a}\n" for a in SCENARIOS[state["scenario"]]["acceptance"])
+        + "".join(f"- {a}\n" for a in state.get("acceptance", []))
         + "\n## Limitations\n\n"
         + "- Prototype scope: single-instance H2 store, no auth, no rate limiting.\n"
         + "- Without an LLM API key the agent runs deterministic change plans; "
           "with a key it generates the change live (see ARCHITECTURE.md).\n"
     )
-    (run_dir / "SUMMARY.md").write_text(summary)
+    (run_dir / "SUMMARY.md").write_text(summary, encoding="utf-8")
     (run_dir / "DESIGN.md").write_text(
-        "# Design\n\n" + json.dumps(design, indent=2) + "\n")
+        "# Design\n\n" + json.dumps(design, indent=2) + "\n",
+        encoding="utf-8")
     ctx.metrics.stage_end("document", True)
     return {
         "current_stage": "document",
@@ -618,6 +800,44 @@ async def document_stage(state: RunState, ctx: RunContext) -> dict:
         "tasks": _mark_tasks_done(state, "document"),
         "audit": [audit_event("document", "written", "SUMMARY.md + DESIGN.md")],
     }
+
+
+async def post_implementation_stage(state: RunState, ctx: RunContext) -> dict:
+    """Run validation and documentation according to their DAG dependency."""
+    tasks = state.get("tasks", [])
+    test_after_docs = stage_depends_on(tasks, "test", "document")
+    docs_after_test = stage_depends_on(tasks, "document", "test")
+    if docs_after_test:
+        test_result = await test_stage(state, ctx)
+        if not test_result.get("test_passed"):
+            return test_result
+        results = [test_result, await document_stage(
+            {**state, **test_result}, ctx)]
+    elif test_after_docs:
+        docs_result = await document_stage(state, ctx)
+        results = [docs_result, await test_stage({**state, **docs_result}, ctx)]
+    else:
+        results = list(await asyncio.gather(
+            test_stage(state, ctx), document_stage(state, ctx)))
+
+    combined = {}
+    merged_tasks = {task["id"]: dict(task) for task in tasks}
+    for result in results:
+        for task in result.get("tasks", []):
+            if task.get("status") == "done":
+                merged_tasks[task["id"]] = dict(task)
+        for key, value in result.items():
+            if key == "tasks":
+                continue
+            if key == "audit":
+                combined.setdefault(key, []).extend(value)
+            elif key == "artifacts":
+                combined[key] = {**combined.get(key, {}), **value}
+            else:
+                combined[key] = value
+    combined["tasks"] = list(merged_tasks.values())
+    combined["current_stage"] = "post-implementation"
+    return combined
 
 
 # --------------------------------------------------------------------------
@@ -651,25 +871,83 @@ async def release_stage(state: RunState, ctx: RunContext) -> dict:
 
 async def replan_stage(state: RunState, ctx: RunContext) -> dict:
     """Rollback + re-plan. If the replan budget is exhausted, safe-stop."""
+    print("[stage] replan: restoring workspace and evaluating recovery", flush=True)
+    snapshot = state.get("snapshot", {})
+    if not snapshot:
+        return {"status": "SAFE_STOPPED",
+                "error": "implementation failed before any workspace change; safe stop",
+                "audit": [audit_event("replan", "no-rollback-needed",
+                                      state.get("error") or "no transaction snapshot") ]}
+    try:
+        restore_snapshot(Path(snapshot["backup_dir"]), Path(state["work_dir"]),
+                         snapshot["manifest"])
+    except Exception as exc:
+        return {"status": "SAFE_STOPPED",
+                "error": f"rollback could not be verified: {exc}",
+                "audit": [audit_event("replan", "rollback-failed", str(exc))]}
+    ctx.metrics.rollbacks += 1
+
     if state.get("replans", 0) >= state.get("max_replans", 2):
         return {"status": "SAFE_STOPPED",
                 "error": "replan budget exhausted (2) — safe stop",
                 "audit": [audit_event("replan", "budget-exhausted",
                                       "2 replans used; stopping safely")]}
-    _restore_snapshot(Path(state["work_dir"]), state.get("snapshot", {}))
-    ctx.metrics.rollbacks += 1
+    if not ctx.llm.available:
+        return {"status": "SAFE_STOPPED",
+                "error": "validation failed and no LLM is available to produce a revised plan",
+                "audit": [audit_event("replan", "no-revised-plan-provider",
+                                      "workspace restored; stopped without repeating the same plan")]}
+    revised_patch = _llm_replan_patch(ctx, state)
+    if not revised_patch or revised_patch == state.get("proposed_patch"):
+        return {"status": "SAFE_STOPPED",
+                "error": "LLM did not produce a distinct revised patch; workspace restored",
+                "audit": [audit_event("replan", "revised-plan-rejected",
+                                      "empty or unchanged proposal")]}
+    valid, problems = guardrails.validate_patch_text(
+        revised_patch, allowed_roots=("shortener/",))
+    if not valid:
+        return {"status": "SAFE_STOPPED", "error": "; ".join(problems),
+                "audit": [audit_event("replan", "revised-plan-rejected",
+                                      "; ".join(problems))]}
+    revised_path = Path(state["run_dir"]) / f"replan-{state['replans'] + 1}.patch"
+    revised_path.write_text(revised_patch)
+    if not _check_apply(Path(state["work_dir"]), revised_path):
+        return {"status": "SAFE_STOPPED",
+                "error": "revised patch does not apply to the restored workspace",
+                "audit": [audit_event("replan", "revised-plan-rejected",
+                                      "git apply --check failed") ]}
+
     ctx.metrics.replans += 1
-    ctx.metrics.record_recovery()
     new_tasks = [dict(t) for t in state.get("tasks", [])]
-    new_tasks.append({"id": f"remediation-{state['replans'] + 1}",
-                      "title": "Remediate failed change (rollback applied, retry)",
-                      "stage": "implement", "depends_on": [], "status": "pending"})
+    remediation_id = f"remediation-{state['replans'] + 1}"
+    design_ids = [task["id"] for task in new_tasks if task["stage"] == "design"]
+    new_tasks.append({"id": remediation_id,
+                      "title": "Revise implementation using validation evidence",
+                      "stage": "implement", "depends_on": design_ids,
+                      "status": "pending"})
+    for task in new_tasks:
+        if task["stage"] in ("test", "document"):
+            task["status"] = "pending"
+            task["depends_on"] = list(dict.fromkeys(
+                [*task.get("depends_on", []), remediation_id]))
+    try:
+        validate_lifecycle_graph(new_tasks)
+    except ValueError as exc:
+        return {"status": "SAFE_STOPPED",
+                "error": f"revised task graph rejected: {exc}",
+                "audit": [audit_event("replan", "revised-graph-rejected", str(exc))]}
+    paths = _patch_files(revised_path)
     return {
         "replans": state.get("replans", 0) + 1,
         "status": "RUNNING",  # reset: the failed status must not loop the retry back here
         "error": None,
         "test_passed": False,
         "tasks": new_tasks,
+        "proposed_patch": revised_patch,
+        "proposal_summary": (
+            f"Revised after validation failure: {state.get('error', '')}\n"
+            f"Changed paths: {', '.join(paths)}\n"
+            "Review the revised diff before retrying."),
         "decisions": [decision("agent", "re-plan after failure",
                                "rolled back to snapshot; retrying implement once")],
         "audit": [audit_event("replan", "rollback-and-replan",

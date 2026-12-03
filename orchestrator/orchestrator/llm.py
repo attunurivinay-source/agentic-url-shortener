@@ -34,7 +34,7 @@ class LLMClient:
         self.model = os.environ.get("LLM_MODEL")
         if self.anthropic_key:
             self.provider = "anthropic"
-            self.model = self.model or "claude-sonnet-4-20250514"
+            self.model = self.model or "claude-sonnet-5-5"
         elif self.openai_key:
             self.provider = "openai"
             self.model = self.model or "gpt-4o-mini"
@@ -44,6 +44,7 @@ class LLMClient:
                           or HF_DEFAULT_MODEL)
         else:
             self.provider = None
+        self.last_error: str | None = None
 
     @property
     def available(self) -> bool:
@@ -55,15 +56,43 @@ class LLMClient:
         call fails (callers fall back to deterministic logic)."""
         if not self.available:
             return None
+        self.last_error = None
         try:
             if self.provider == "anthropic":
                 return self._anthropic(prompt, system, max_tokens)
             if self.provider == "huggingface":
                 return self._huggingface(prompt, system, max_tokens)
             return self._openai(prompt, system, max_tokens)
+        except httpx.HTTPStatusError as exc:
+            detail = ""
+            try:
+                payload = exc.response.json()
+                error = payload.get("error", {}) if isinstance(payload, dict) else {}
+                if isinstance(error, dict):
+                    detail = str(error.get("message", ""))
+                elif error:
+                    detail = str(error)
+            except (ValueError, json.JSONDecodeError):
+                pass
+            if not detail:
+                detail = exc.response.text
+            for secret in (self.anthropic_key, self.openai_key, self.hf_key):
+                if secret:
+                    detail = detail.replace(secret, "[redacted]")
+            detail = detail[:400]
+            suffix = f": {detail}" if detail else ""
+            self.last_error = f"HTTP {exc.response.status_code}{suffix}"
+            print(f"[llm] {self.provider} rejected the request "
+                  f"(HTTP {exc.response.status_code}){suffix}; no completion returned")
         except Exception as exc:  # network / auth / rate limit — fall back
-            print(f"[llm] {self.provider} call failed ({exc}); using deterministic fallback")
-            return None
+            detail = str(exc)
+            for secret in (self.anthropic_key, self.openai_key, self.hf_key):
+                if secret:
+                    detail = detail.replace(secret, "[redacted]")
+            detail = detail[:400]
+            self.last_error = f"{type(exc).__name__}: {detail}"
+            print(f"[llm] {self.provider} call failed ({detail}); no completion returned")
+        return None
 
     def _anthropic(self, prompt: str, system: str | None, max_tokens: int) -> str:
         body = {"model": self.model, "max_tokens": max_tokens,

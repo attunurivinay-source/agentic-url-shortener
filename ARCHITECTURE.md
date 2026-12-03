@@ -70,14 +70,15 @@ a prototype, flagged as a limitation.
 
 - **`state.py`** — `RunState`: requirement, normalized requirement,
   ambiguities/questions/assumptions, task dependency graph, design,
-  decision lineage, audit trail, approvals, metrics, snapshot (for
-  rollback). `topological_order()` orders tasks; `ready_tasks()` is the
-  parallel frontier.
+  decision lineage, audit trail, approvals, metrics, and rollback snapshot.
+  Task plans are schema-checked, cycle-checked, and must preserve lifecycle
+  gates. The validated DAG determines whether test and documentation stages
+  can run independently.
 - **`graph.py`** — the LangGraph wiring (see §3).
-- **`stages.py`** — one async function per stage, each with an entry gate
-  and an exit gate. The Implement stage snapshots every file a change will
-  touch before writing; the Test stage verifies in parallel
-  (`asyncio.gather`: `mvn test` + live smoke checks through MCP tools).
+- **`stages.py`** — stage handlers enforce entry and exit gates. After
+  implementation, test and documentation branches run concurrently when
+  independent in the DAG, otherwise in dependency order; release waits for
+  both. Maven tests and MCP smoke checks also run concurrently.
 - **`llm.py`** — pluggable LLM (Anthropic → OpenAI → Hugging Face →
   deterministic fallback). Keys only from the environment; a failed call
   falls back instead of failing the run. The Hugging Face provider uses
@@ -85,8 +86,10 @@ a prototype, flagged as a limitation.
   (`https://router.huggingface.co/v1/chat/completions`, default model
   `Qwen/Qwen2.5-Coder-32B-Instruct`, overridable with `HF_MODEL`).
 - **`guardrails.py`** — URL policy (mirrors the service SSRF guard),
-  secret scanning of generated content, change-plan validation (allowed
-  roots, forbidden paths), tool-call budget (50/run).
+  secret scanning of generated content, diff destination validation against
+  allowed roots (including traversal checks), and tool-call budget (50/run).
+- **`workspace_transaction.py`** — full workspace snapshots with SHA-256
+  manifests; restored bytes are verified before a retry can proceed.
 - **`metrics.py`** — success rate, per-stage durations, tool calls,
   retries, rollbacks, replans, MTTR, end-to-end latency.
 - **`mcp_client.py`** — official `mcp` SDK stdio client.
@@ -101,36 +104,46 @@ a prototype, flagged as a limitation.
 | Design | normalized requirement | design reviewed, no secrets, decisions recorded |
 | Implement | **human approval** + change-plan guardrails pass | change applied; snapshot taken for rollback |
 | Test | service builds | `mvn test` green **and** live smoke green |
-| Document | tests green | SUMMARY.md + DESIGN.md written |
+| Document | implementation complete | SUMMARY.md + DESIGN.md written |
 | Release | **human approval** | checklist green (tests, docs, approvals, ambiguities resolved or assumed) |
 
 ### Non-linear execution
 
-- **Parallel paths**: the Test stage runs the test suite and the live
-  smoke sequence concurrently (`asyncio.gather`) and synchronizes on both.
-  The task graph also marks parallelizable work (e.g. docs skeleton while
-  tests run).
-- **Re-planning**: a failed Test (after 3 bounded retries) routes to
-  `replan`, which **rolls back** to the pre-change snapshot, records a
-  remediation task, and retries implementation — at most 2 replans, then a
-  safe stop with the reason recorded.
+- **Parallel paths**: Maven tests and the live smoke sequence run
+  concurrently. After implementation, tests and docs run concurrently when
+  the task DAG has no dependency between them; otherwise the declared order
+  is honored. Release synchronizes on both outputs.
+- **Re-planning**: a failed validation restores and verifies the full
+  workspace. With an LLM configured, failure evidence is used to request a
+  distinct revised diff and remediation task. The new diff must pass path
+  and apply checks and receive fresh human approval. Invalid, unchanged, or
+  unavailable revisions safe-stop; replans are bounded.
 - **Human-in-the-loop**: LangGraph `interrupt()` pauses the run before
   code is written and before release. In demo mode (`--auto-approve`) the
   approval is recorded as an auto-approval, never silently skipped.
 
 ### Observability
 
-Every stage transition, gate decision, tool call, retry, rollback and
-approval appends an audit event (`audit.jsonl`). Per-run `metrics.json`
+Every stage transition, gate decision, retry, rollback and approval appends
+an audit event (`audit.jsonl`). MCP tool calls are counted in
+`metrics.json`. Per-run metrics
 carries success rate, retry/rollback frequency, MTTR and latency.
 
 ## 4. Control flow (scenario runs)
 
+For user-supplied requests, `orchestrator.run --requirement "..."` asks the
+configured LLM for a normalized requirement, ambiguity/assumption list,
+acceptance criteria, lifecycle task DAG, design, and proposed diff. The DAG
+must pass schema, cycle, and lifecycle-gate validation. The diff is previewed
+at the approval gate and restricted to `shortener/`. Custom mode stops before
+changing files when no LLM provider is configured; built-in scenarios retain
+deterministic plans.
+
 ```
-requirement → design → [approve] → implement → test ──pass──▶ document → [approve] → release
-                                     │   ▲                       │
-                                     │   └── fail → replan ──────┘
-                                     └── declined / budget out → safe-stop
+requirement → design → [approve] → implement → [test || docs] → [approve] → release
+                                      │                 │
+                                      └── fail → rollback → replan → [approve]
+                                                invalid / exhausted → safe-stop
 ```
 
 ## 5. Key decisions
@@ -142,10 +155,11 @@ requirement → design → [approve] → implement → test ──pass──▶ 
 2. **MCP as the only agent→service interface.** It forces a clean,
    discoverable tool boundary and is the honest "agentic" integration
    point — the agent cannot reach around the API.
-3. **Deterministic fallback when no LLM key is set.** The run stays fully
-   functional (stored change plans); the fallback is logged and documented
-   rather than hidden. With a key, the Implement stage generates the change
-   and validates it, falling back to the stored plan on failure.
+3. **Deterministic fallback when no LLM key is set.** Built-in scenarios use
+  stored change plans; the fallback is logged and documented rather than
+  hidden. Custom requirements require a provider. Generated diffs are
+  previewed and checked before application; revised diffs require renewed
+  human approval.
 4. **Git history as the scenario record.** One commit per scenario output
    (`greenfield` → `brownfield` → `final`); scenario base states are tags.
    The runner verifies the agent's end state byte-for-byte against the
@@ -171,6 +185,14 @@ requirement → design → [approve] → implement → test ──pass──▶ 
   LLM key the Implement stage applies a stored change plan. The
   orchestration (gates, retries, rollback, audit, metrics) is fully live
   either way — but the code-generation claim depends on a key.
+- **Acceptance criteria are reviewable, not arbitrary executable tests**:
+  custom criteria are written to the run summary, while automated validation
+  remains Maven tests plus MCP smoke checks. Model-supplied commands are not
+  executed.
+- **Acceptance criteria are reviewable, not arbitrary executable tests**:
+  custom criteria are written to the run summary, while automated validation
+  remains Maven tests plus MCP smoke checks. Model-supplied commands are not
+  executed.
 - **Hugging Face provider caveats (honest)**: the free tier is rate
   limited and serverless Inference Providers can cold-start (first call
   may take tens of seconds or time out — the run then falls back to the

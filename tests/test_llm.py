@@ -24,6 +24,12 @@ def test_anthropic_preferred_when_both_set(monkeypatch):
     assert LLMClient().provider == "anthropic"
 
 
+def test_anthropic_uses_current_sonnet_default(monkeypatch):
+    _clear_all(monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    assert LLMClient().model == "claude-sonnet-5-5"
+
+
 def test_huggingface_selected_when_only_hf_key_set(monkeypatch):
     _clear_all(monkeypatch)
     monkeypatch.setenv("HF_API_KEY", "hf-test-token")
@@ -115,3 +121,53 @@ def test_huggingface_failure_falls_back(monkeypatch):
 
     monkeypatch.setattr(httpx, "Client", _FailingClient)
     assert LLMClient().complete("hi") is None
+
+
+def test_http_error_logs_provider_message_without_leaking_key(monkeypatch, capsys):
+    _clear_all(monkeypatch)
+    secret = "anthropic-test-secret"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
+    client = LLMClient()
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx.Response(
+        400,
+        json={"error": {"message": f"Unknown model for key {secret}"}},
+        request=request,
+    )
+    error = httpx.HTTPStatusError("bad request", request=request, response=response)
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(client, "_anthropic", fail)
+    assert client.complete("hello") is None
+    output = capsys.readouterr().out
+    assert "HTTP 400" in output
+    assert "Unknown model" in output
+    assert secret not in output
+    assert "[redacted]" in output
+    assert client.last_error is not None
+    assert secret not in client.last_error
+
+
+def test_http_error_logs_sanitized_non_json_body(monkeypatch, capsys):
+    _clear_all(monkeypatch)
+    secret = "anthropic-test-secret"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
+    client = LLMClient()
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx.Response(400, text=f"proxy rejected {secret}", request=request)
+    error = httpx.HTTPStatusError("bad request", request=request, response=response)
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(client, "_anthropic", fail)
+
+    assert client.complete("hello") is None
+    output = capsys.readouterr().out
+    assert "proxy rejected" in output
+    assert secret not in output
+    assert "[redacted]" in output
+    assert client.last_error is not None
+    assert secret not in client.last_error
