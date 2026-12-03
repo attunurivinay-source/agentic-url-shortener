@@ -24,6 +24,12 @@ def test_anthropic_preferred_when_both_set(monkeypatch):
     assert LLMClient().provider == "anthropic"
 
 
+def test_anthropic_uses_current_sonnet_default(monkeypatch):
+    _clear_all(monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    assert LLMClient().model == "claude-sonnet-5-5"
+
+
 def test_huggingface_selected_when_only_hf_key_set(monkeypatch):
     _clear_all(monkeypatch)
     monkeypatch.setenv("HF_API_KEY", "hf-test-token")

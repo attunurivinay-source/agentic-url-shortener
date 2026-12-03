@@ -103,7 +103,7 @@ Hugging Face → deterministic fallback.
 
 ```bash
 export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY=...
-# optional: export LLM_MODEL=claude-sonnet-4-20250514
+# optional: export LLM_MODEL=claude-sonnet-5-5
 ```
 
 **Hugging Face (free option):** create a free account and a read token at

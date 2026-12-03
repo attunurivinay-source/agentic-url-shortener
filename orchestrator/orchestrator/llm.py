@@ -34,7 +34,7 @@ class LLMClient:
         self.model = os.environ.get("LLM_MODEL")
         if self.anthropic_key:
             self.provider = "anthropic"
-            self.model = self.model or "claude-sonnet-4-20250514"
+            self.model = self.model or "claude-sonnet-5-5"
         elif self.openai_key:
             self.provider = "openai"
             self.model = self.model or "gpt-4o-mini"
