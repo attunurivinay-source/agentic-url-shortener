@@ -1,4 +1,13 @@
-from scenarios.run_scenario import _directory_differences
+import pytest
+
+from scenarios.run_scenario import _directory_differences, _scenario_lock
+
+
+def test_scenario_lock_rejects_a_concurrent_run():
+    with _scenario_lock("lock-test"):
+        with pytest.raises(RuntimeError, match="already running"):
+            with _scenario_lock("lock-test"):
+                pass
 
 
 def test_directory_comparison_ignores_generated_directories(tmp_path):

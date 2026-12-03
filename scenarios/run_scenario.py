@@ -17,17 +17,64 @@ Usage (from the repo root):
 """
 
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "orchestrator"))
 
 from orchestrator.scenarios import SCENARIOS  # noqa: E402
+
+
+@contextmanager
+def _scenario_lock(scenario_name: str):
+    """Prevent concurrent runs from rebuilding the same scenario directories."""
+    identity = f"{REPO_ROOT.resolve()}:{scenario_name}".encode()
+    lock_name = hashlib.sha256(identity).hexdigest()
+    lock_path = Path(tempfile.gettempdir()) / f"agentic-url-shortener-{lock_name}.lock"
+    lock_file = lock_path.open("a+b")
+    locked = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"\0")
+                lock_file.flush()
+            lock_file.seek(0)
+            try:
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"scenario {scenario_name!r} is already running; "
+                    "let it finish or stop it with Ctrl+C before starting another") from exc
+        else:
+            import fcntl
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"scenario {scenario_name!r} is already running; "
+                    "let it finish or stop it with Ctrl+C before starting another") from exc
+        locked = True
+        yield
+    finally:
+        if locked:
+            if os.name == "nt":
+                import msvcrt
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        lock_file.close()
 
 
 def _tools_env() -> dict:
@@ -86,15 +133,7 @@ def _git_archive(ref: str, dest: Path, paths: list[str] | None = None) -> None:
         tar.extractall(path=dest)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Run one assignment scenario")
-    parser.add_argument("scenario", choices=list(SCENARIOS))
-    parser.add_argument("--interactive", action="store_true",
-                        help="real human approval gates instead of auto-approve")
-    parser.add_argument("--keep", action="store_true",
-                        help="keep the scratch work dir afterwards")
-    args = parser.parse_args()
-
+def _run_scenario(args) -> int:
     scenario = SCENARIOS[args.scenario]
     out_dir = REPO_ROOT / "scenarios" / "output" / args.scenario
     work_dir = out_dir / "work"
@@ -137,6 +176,22 @@ def main() -> int:
         shutil.rmtree(verify_dir)
     print(f"artifacts: {run_dir}")
     return result.returncode
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run one assignment scenario")
+    parser.add_argument("scenario", choices=list(SCENARIOS))
+    parser.add_argument("--interactive", action="store_true",
+                        help="real human approval gates instead of auto-approve")
+    parser.add_argument("--keep", action="store_true",
+                        help="keep the scratch work dir afterwards")
+    args = parser.parse_args()
+    try:
+        with _scenario_lock(args.scenario):
+            return _run_scenario(args)
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
