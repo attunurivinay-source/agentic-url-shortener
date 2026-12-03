@@ -35,12 +35,10 @@ def build_graph(ctx: stages.RunContext):
                        "Apply the change plan to the work dir (writes code)"))
     graph.add_node("implement",
                    partial(stages.implement_stage, ctx=ctx))
-    graph.add_node("test",
-                   partial(stages.test_stage, ctx=ctx))
+    graph.add_node("post_implementation",
+                   partial(stages.post_implementation_stage, ctx=ctx))
     graph.add_node("replan",
                    partial(stages.replan_stage, ctx=ctx))
-    graph.add_node("document",
-                   partial(stages.document_stage, ctx=ctx))
     graph.add_node("approve_release",
                    stages.make_approval_node(
                        ctx, "mark-release-ready",
@@ -51,25 +49,30 @@ def build_graph(ctx: stages.RunContext):
                    partial(stages.safe_stop_node, ctx=ctx))
 
     graph.set_entry_point("requirement")
-    graph.add_edge("requirement", "design")
-    graph.add_edge("design", "approve_implement")
+    graph.add_conditional_edges(
+        "requirement",
+        lambda s: "safe_stop" if s.get("status") == "FAILED" else "design",
+        {"design": "design", "safe_stop": "safe_stop"})
+    graph.add_conditional_edges(
+        "design",
+        lambda s: "safe_stop" if s.get("status") == "FAILED" else "approve_implement",
+        {"approve_implement": "approve_implement", "safe_stop": "safe_stop"})
     graph.add_conditional_edges(
         "approve_implement",
         lambda s: "implement" if s.get("approved") else "safe_stop",
         {"implement": "implement", "safe_stop": "safe_stop"})
     graph.add_conditional_edges(
         "implement",
-        lambda s: "test" if s.get("status") != "FAILED" else "replan",
-        {"test": "test", "replan": "replan"})
+        lambda s: "post_implementation" if s.get("status") != "FAILED" else "replan",
+        {"post_implementation": "post_implementation", "replan": "replan"})
     graph.add_conditional_edges(
-        "test",
-        lambda s: "document" if s.get("test_passed") else "replan",
-        {"document": "document", "replan": "replan"})
+        "post_implementation",
+        lambda s: "approve_release" if s.get("test_passed") else "replan",
+        {"approve_release": "approve_release", "replan": "replan"})
     graph.add_conditional_edges(
         "replan",
-        lambda s: "safe_stop" if s.get("status") == "SAFE_STOPPED" else "implement",
-        {"implement": "implement", "safe_stop": "safe_stop"})
-    graph.add_edge("document", "approve_release")
+        lambda s: "safe_stop" if s.get("status") == "SAFE_STOPPED" else "approve_implement",
+        {"approve_implement": "approve_implement", "safe_stop": "safe_stop"})
     graph.add_conditional_edges(
         "approve_release",
         lambda s: "release" if s.get("approved") else "safe_stop",

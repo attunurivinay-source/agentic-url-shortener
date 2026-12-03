@@ -71,13 +71,34 @@ scratch work dir.
     --work-dir /tmp/scratch-brownfield --port 8082 --auto-approve
 ```
 
+For a custom URL-shortener requirement, configure one LLM provider and run
+from the repository root. PowerShell example:
+
+```powershell
+$env:OPENAI_API_KEY = "your-key"
+$env:PYTHONPATH = "orchestrator"
+.\.venv\Scripts\python.exe -m orchestrator.run `
+  --requirement "Add a configurable maximum link lifetime and test expired redirects" `
+  --interactive
+```
+
+Custom mode copies `shortener/` into `scenarios/output/custom/work/` when
+that work directory does not already contain a shortener. It asks the model
+for a requirement breakdown, dependency graph, acceptance criteria, design,
+and unified diff. Review the printed diff and approve it before application.
+Only changes under `shortener/` are accepted; the diff must pass
+`git apply --check`, and a full workspace snapshot is retained until
+validation completes. A failed validation restores and verifies that
+snapshot. The built-in three scenarios still run without an LLM; arbitrary
+custom requirements do not have a deterministic fallback.
+
 ## LLM (optional, recommended)
 
-Without an API key the agent runs **deterministic change plans** (stored
-patches / reference implementation) and the full lifecycle still works —
-every run logs that the fallback is active. With a key, the Implement stage
-asks the model to generate the change and validates it (bounded retries,
-stored patch as fallback). Provider priority: Anthropic → OpenAI →
+Without an API key the built-in scenarios run **deterministic change plans**
+(stored patches / reference implementation). Custom requirements require a
+configured provider. With a key, scenario implementation can ask the model
+to generate a change; custom mode generates and previews its diff before
+human approval. Provider priority: Anthropic → OpenAI →
 Hugging Face → deterministic fallback.
 
 ```bash

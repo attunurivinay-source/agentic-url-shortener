@@ -16,6 +16,7 @@ stopped when the run ends.
 import argparse
 import asyncio
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -35,8 +36,9 @@ from orchestrator.state import new_run_state  # noqa: E402
 
 async def run_scenario(scenario_name: str, work_dir: Path, port: int,
                        auto_approve: bool, repo_root: Path,
-                       run_dir: Path) -> dict:
-    scenario = SCENARIOS[scenario_name]
+                       run_dir: Path,
+                       scenario_definition: dict | None = None) -> dict:
+    scenario = scenario_definition or SCENARIOS[scenario_name]
     run_dir.mkdir(parents=True, exist_ok=True)
     metrics = RunMetrics()
     llm = LLMClient()
@@ -71,6 +73,8 @@ async def run_scenario(scenario_name: str, work_dir: Path, port: int,
                 payload = item.value or {}
                 print(f"\n[approval needed] {payload.get('action')}: "
                       f"{payload.get('summary', '')}")
+                if payload.get("diff"):
+                    print("\nProposed diff:\n" + payload["diff"])
                 if auto_approve:
                     answer = True
                 else:
@@ -78,6 +82,8 @@ async def run_scenario(scenario_name: str, work_dir: Path, port: int,
                 result = await graph.ainvoke(Command(resume=answer), config)
 
     final = dict(result)
+    if final.get("status") == "COMPLETED":
+        shutil.rmtree(run_dir / ".rollback-snapshot", ignore_errors=True)
     metrics_data = metrics.finish()
     (run_dir / "metrics.json").write_text(json.dumps(metrics_data, indent=2))
     audit = final.get("audit", [])
@@ -93,11 +99,13 @@ async def run_scenario(scenario_name: str, work_dir: Path, port: int,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Agentic SDLC orchestrator")
-    parser.add_argument("--scenario", required=True,
-                        choices=list(SCENARIOS),
-                        help="scenario to run")
-    parser.add_argument("--work-dir", required=True,
-                        help="scratch work dir (repo copy at the scenario base state)")
+    request_group = parser.add_mutually_exclusive_group(required=True)
+    request_group.add_argument("--scenario", choices=list(SCENARIOS),
+                               help="run one of the built-in scenarios")
+    request_group.add_argument("--requirement",
+                               help="custom URL-shortener requirement (requires an LLM provider)")
+    parser.add_argument("--work-dir", default=None,
+                        help="scratch work dir (default: scenarios/output/custom/work for custom requests)")
     parser.add_argument("--port", type=int, default=None,
                         help="port for the shortener service (default: per-scenario)")
     parser.add_argument("--auto-approve", action="store_true",
@@ -108,15 +116,55 @@ def main() -> None:
                         help="repo root (default: inferred from this file)")
     args = parser.parse_args()
 
-    repo_root = Path(args.repo_root) if args.repo_root else \
-        Path(__file__).resolve().parent.parent.parent
-    port = args.port or SCENARIOS[args.scenario]["port"]
+    repo_root = (Path(args.repo_root) if args.repo_root else
+                 Path(__file__).resolve().parent.parent.parent).resolve()
+    custom = args.requirement is not None
+    scenario_name = "custom" if custom else args.scenario
+    scenario = ({
+        "title": "Custom requirement",
+        "port": 8084,
+        "requirement": args.requirement,
+        "change_plan": {"kind": "llm_patch"},
+        "acceptance": [],
+    } if custom else SCENARIOS[scenario_name])
+    if custom and not args.requirement.strip():
+        parser.error("--requirement must not be empty")
+    if custom and not LLMClient().available:
+        parser.error("--requirement needs ANTHROPIC_API_KEY, OPENAI_API_KEY, or HF_API_KEY")
+    work_dir = Path(args.work_dir) if args.work_dir else (
+        repo_root / "scenarios" / "output" / "custom" / "work"
+        if custom else None)
+    if work_dir is None:
+        parser.error("--work-dir is required when using --scenario")
+    work_dir = work_dir.resolve()
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    run_dir = Path(args.run_dir) if args.run_dir else \
-        repo_root / "runs" / f"{args.scenario}-{stamp}"
+    run_dir = (Path(args.run_dir).resolve() if args.run_dir else
+               repo_root / "runs" / f"{scenario_name}-{stamp}")
+    if custom:
+        source = repo_root / "shortener"
+        if not source.is_dir():
+            parser.error(f"source shortener directory not found: {source}")
+        if (work_dir == source or work_dir.is_relative_to(source)
+                or source.is_relative_to(work_dir)):
+            parser.error("custom work directory must not overlap the source shortener")
+        target_dir = (work_dir / "shortener").resolve()
+        if (target_dir == source or target_dir.is_relative_to(source)
+                or source.is_relative_to(target_dir)):
+            parser.error("custom target directory must be isolated from the source shortener")
+        if (run_dir == work_dir or run_dir.is_relative_to(work_dir)
+                or work_dir.is_relative_to(run_dir)):
+            parser.error("run directory and work directory must be separate")
+        if (run_dir == source or run_dir.is_relative_to(source)
+                or source.is_relative_to(run_dir)):
+            parser.error("run directory must not overlap the source shortener")
+        if not (work_dir / "shortener").exists():
+            work_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source, work_dir / "shortener",
+                            ignore=shutil.ignore_patterns("target", "data"))
+    port = args.port or scenario["port"]
     result = asyncio.run(run_scenario(
-        args.scenario, Path(args.work_dir), port, args.auto_approve,
-        repo_root, run_dir))
+        scenario_name, work_dir, port, args.auto_approve,
+        repo_root, run_dir, scenario))
     print(f"[run] artifacts: {result['run_dir']}")
     sys.exit(0 if result["state"].get("status") == "COMPLETED" else 1)
 

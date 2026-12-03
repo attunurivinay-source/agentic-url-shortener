@@ -17,6 +17,9 @@ class RunState(TypedDict, total=False):
     scenario: str
     requirement_raw: str
     normalized_requirement: str
+    acceptance: list
+    proposed_patch: str
+    proposal_summary: str
     ambiguities: Annotated[list, operator.add]
     questions: Annotated[list, operator.add]
     assumptions: Annotated[list, operator.add]
@@ -55,6 +58,9 @@ def new_run_state(scenario: str, requirement_raw: str, change_plan: dict,
         scenario=scenario,
         requirement_raw=requirement_raw,
         normalized_requirement="",
+        acceptance=[],
+        proposed_patch="",
+        proposal_summary="",
         ambiguities=[],
         questions=[],
         assumptions=[],
@@ -100,6 +106,8 @@ def topological_order(tasks: list) -> list:
     """Order tasks so dependencies come first. Raises on cycles — a cycle
     in the task graph is a planning defect, not something to run."""
     by_id = {t["id"]: t for t in tasks}
+    if len(by_id) != len(tasks):
+        raise ValueError("duplicate task id")
     visited, order, stack = set(), [], set()
 
     def visit(task_id: str) -> None:
@@ -119,6 +127,89 @@ def topological_order(tasks: list) -> list:
     for task in tasks:
         visit(task["id"])
     return order
+
+
+def validate_task_graph(tasks: list) -> list:
+    """Validate the task schema and return its dependency-respecting order."""
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("task graph must contain at least one task")
+    allowed_stages = {"requirement", "design", "implement", "test",
+                      "document", "release"}
+    for task in tasks:
+        if not isinstance(task, dict):
+            raise ValueError("each task must be an object")
+        if not isinstance(task.get("id"), str) or not task["id"].strip():
+            raise ValueError("each task needs a non-empty id")
+        if not isinstance(task.get("title"), str) or not task["title"].strip():
+            raise ValueError(f"task {task['id']} needs a title")
+        if task.get("stage") not in allowed_stages:
+            raise ValueError(f"task {task['id']} has an unsupported stage")
+        dependencies = task.get("depends_on", [])
+        if not isinstance(dependencies, list) or any(
+                not isinstance(dependency, str) for dependency in dependencies):
+            raise ValueError(f"task {task['id']} dependencies must be a list of ids")
+    return topological_order(tasks)
+
+
+def stage_depends_on(tasks: list, target_stage: str,
+                     source_stage: str) -> bool:
+    """Whether any task in target_stage has a transitive dependency on source_stage."""
+    by_id = {task["id"]: task for task in tasks}
+
+    def ancestors(task_id: str, seen: set[str]) -> set[str]:
+        result = set()
+        for dependency in by_id[task_id].get("depends_on", []):
+            if dependency in seen:
+                continue
+            seen.add(dependency)
+            result.add(dependency)
+            result.update(ancestors(dependency, seen))
+        return result
+
+    for task in tasks:
+        if task["stage"] == target_stage:
+            if any(by_id[item]["stage"] == source_stage
+                   for item in ancestors(task["id"], set())):
+                return True
+    return False
+
+
+def validate_lifecycle_graph(tasks: list) -> list:
+    """Require lifecycle gates while allowing independent test/doc branches."""
+    ordered = validate_task_graph(tasks)
+    required_edges = (("design", "requirement"),
+                      ("implement", "design"),
+                      ("test", "implement"),
+                      ("document", "implement"),
+                      ("release", "test"),
+                      ("release", "document"))
+    stages = {task["stage"] for task in tasks}
+    for target, source in required_edges:
+        if target not in stages or source not in stages:
+            raise ValueError(f"task graph is missing required stage: {target} or {source}")
+        by_id = {task["id"]: task for task in tasks}
+
+        def ancestors(task_id: str, seen: set[str]) -> set[str]:
+            result = set()
+            for dependency in by_id[task_id].get("depends_on", []):
+                if dependency in seen:
+                    continue
+                seen.add(dependency)
+                result.add(dependency)
+                result.update(ancestors(dependency, seen))
+            return result
+
+        for task in tasks:
+            if task["stage"] != target:
+                continue
+            if not any(by_id[item]["stage"] == source
+                       for item in ancestors(task["id"], set())):
+                raise ValueError(
+                    f"{target} task {task['id']} must depend on {source} tasks")
+    if (stage_depends_on(tasks, "test", "document")
+            and stage_depends_on(tasks, "document", "test")):
+        raise ValueError("test and document dependencies contain a cycle")
+    return ordered
 
 
 def ready_tasks(tasks: list) -> list:
