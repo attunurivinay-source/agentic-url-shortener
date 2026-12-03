@@ -140,3 +140,24 @@ def test_http_error_logs_provider_message_without_leaking_key(monkeypatch, capsy
     assert "Unknown model" in output
     assert secret not in output
     assert "[redacted]" in output
+
+
+def test_http_error_logs_sanitized_non_json_body(monkeypatch, capsys):
+    _clear_all(monkeypatch)
+    secret = "anthropic-test-secret"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
+    client = LLMClient()
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx.Response(400, text=f"proxy rejected {secret}", request=request)
+    error = httpx.HTTPStatusError("bad request", request=request, response=response)
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(client, "_anthropic", fail)
+
+    assert client.complete("hello") is None
+    output = capsys.readouterr().out
+    assert "proxy rejected" in output
+    assert secret not in output
+    assert "[redacted]" in output

@@ -64,13 +64,19 @@ class LLMClient:
         except httpx.HTTPStatusError as exc:
             detail = ""
             try:
-                error = exc.response.json().get("error", {})
+                payload = exc.response.json()
+                error = payload.get("error", {}) if isinstance(payload, dict) else {}
                 if isinstance(error, dict):
                     detail = str(error.get("message", ""))
+                elif error:
+                    detail = str(error)
             except (ValueError, json.JSONDecodeError):
                 pass
-            if self.anthropic_key and self.anthropic_key in detail:
-                detail = detail.replace(self.anthropic_key, "[redacted]")
+            if not detail:
+                detail = exc.response.text
+            for secret in (self.anthropic_key, self.openai_key, self.hf_key):
+                if secret:
+                    detail = detail.replace(secret, "[redacted]")
             detail = detail[:400]
             suffix = f": {detail}" if detail else ""
             print(f"[llm] {self.provider} rejected the request "
