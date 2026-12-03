@@ -108,8 +108,11 @@ def main() -> None:
                         help="scratch work dir (default: scenarios/output/custom/work for custom requests)")
     parser.add_argument("--port", type=int, default=None,
                         help="port for the shortener service (default: per-scenario)")
-    parser.add_argument("--auto-approve", action="store_true",
-                        help="auto-approve human gates (demo mode; recorded in audit)")
+    approval_group = parser.add_mutually_exclusive_group()
+    approval_group.add_argument("--interactive", action="store_true",
+                                help="pause for human approval (default)")
+    approval_group.add_argument("--auto-approve", action="store_true",
+                                help="auto-approve human gates (demo mode; recorded in audit)")
     parser.add_argument("--run-dir", default=None,
                         help="where to write run artifacts (default: runs/<scenario>-<ts>)")
     parser.add_argument("--repo-root", default=None,
