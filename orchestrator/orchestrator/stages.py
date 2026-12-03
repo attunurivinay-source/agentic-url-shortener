@@ -504,7 +504,8 @@ async def implement_stage(state: RunState, ctx: RunContext) -> dict:
         "current_stage": "implement",
         "snapshot": snapshot,
         "changed_files": changed,
-        "proposed_patch": effective_patch.read_text(errors="replace"),
+        "proposed_patch": (effective_patch.read_text(errors="replace")
+                   if kind in ("patch", "llm_patch") else ""),
         "tasks": _mark_tasks_done(state, "implement"),
         "decisions": [decision("agent", "change applied",
                                f"{kind} plan applied; {len(changed)} files changed")],
@@ -721,8 +722,11 @@ async def test_stage(state: RunState, ctx: RunContext) -> dict:
                                           {"ok": False, "detail": str(exc)})
         suite_ok = bool(suite_result.get("ok"))
         smoke_ok = bool(smoke_result.get("ok"))
+        suite_error = suite_result.get("error")
         last_detail = (f"attempt {attempt}: mvn test ok={suite_ok}, "
                        f"smoke ok={smoke_ok} ({smoke_result.get('detail', '')})")
+        if suite_error:
+            last_detail += f" (mvn error: {suite_error[:300]})"
         print(f"[stage] test: {last_detail}", flush=True)
         audit.append(audit_event("test", f"attempt-{attempt}", last_detail))
         if suite_ok and smoke_ok:
@@ -783,9 +787,10 @@ async def document_stage(state: RunState, ctx: RunContext) -> dict:
         + "- Without an LLM API key the agent runs deterministic change plans; "
           "with a key it generates the change live (see ARCHITECTURE.md).\n"
     )
-    (run_dir / "SUMMARY.md").write_text(summary)
+    (run_dir / "SUMMARY.md").write_text(summary, encoding="utf-8")
     (run_dir / "DESIGN.md").write_text(
-        "# Design\n\n" + json.dumps(design, indent=2) + "\n")
+        "# Design\n\n" + json.dumps(design, indent=2) + "\n",
+        encoding="utf-8")
     ctx.metrics.stage_end("document", True)
     return {
         "current_stage": "document",

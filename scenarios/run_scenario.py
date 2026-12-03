@@ -83,13 +83,22 @@ def _tools_env() -> dict:
     `mvn`/`java` resolve even when the shell does not have them."""
     import os
     env = dict(os.environ)
+    maven_home = env.get("MAVEN_HOME") or env.get("M2_HOME")
+    maven_bin = Path(maven_home) / "bin" if maven_home else None
+    jdk_home = env.get("JAVA_HOME")
+    jdk_bin = Path(jdk_home) / "bin" if jdk_home else None
     tools = Path.home() / "workspace" / "tools"
-    maven_bin = tools / "apache-maven-3.9.9" / "bin"
-    jdk_bin = tools / "jdk-17" / "bin"
-    prepend = [str(p) for p in (maven_bin, jdk_bin) if p.exists()]
+    if not maven_bin or not maven_bin.exists():
+        candidate = tools / "apache-maven-3.9.9" / "bin"
+        maven_bin = candidate if candidate.exists() else None
+    if not jdk_bin or not jdk_bin.exists():
+        candidate = tools / "jdk-17" / "bin"
+        if candidate.exists():
+            jdk_bin = candidate
+            env["JAVA_HOME"] = str(tools / "jdk-17")
+    prepend = [str(path) for path in (maven_bin, jdk_bin) if path and path.exists()]
     if prepend:
         env["PATH"] = os.pathsep.join(prepend + [env.get("PATH", "")])
-        env["JAVA_HOME"] = str(tools / "jdk-17")
     return env
 
 
