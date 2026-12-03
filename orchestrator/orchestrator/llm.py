@@ -61,9 +61,23 @@ class LLMClient:
             if self.provider == "huggingface":
                 return self._huggingface(prompt, system, max_tokens)
             return self._openai(prompt, system, max_tokens)
+        except httpx.HTTPStatusError as exc:
+            detail = ""
+            try:
+                error = exc.response.json().get("error", {})
+                if isinstance(error, dict):
+                    detail = str(error.get("message", ""))
+            except (ValueError, json.JSONDecodeError):
+                pass
+            if self.anthropic_key and self.anthropic_key in detail:
+                detail = detail.replace(self.anthropic_key, "[redacted]")
+            detail = detail[:400]
+            suffix = f": {detail}" if detail else ""
+            print(f"[llm] {self.provider} rejected the request "
+                  f"(HTTP {exc.response.status_code}){suffix}; no completion returned")
         except Exception as exc:  # network / auth / rate limit — fall back
-            print(f"[llm] {self.provider} call failed ({exc}); using deterministic fallback")
-            return None
+            print(f"[llm] {self.provider} call failed ({exc}); no completion returned")
+        return None
 
     def _anthropic(self, prompt: str, system: str | None, max_tokens: int) -> str:
         body = {"model": self.model, "max_tokens": max_tokens,

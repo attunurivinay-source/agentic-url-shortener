@@ -115,3 +115,28 @@ def test_huggingface_failure_falls_back(monkeypatch):
 
     monkeypatch.setattr(httpx, "Client", _FailingClient)
     assert LLMClient().complete("hi") is None
+
+
+def test_http_error_logs_provider_message_without_leaking_key(monkeypatch, capsys):
+    _clear_all(monkeypatch)
+    secret = "anthropic-test-secret"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", secret)
+    client = LLMClient()
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx.Response(
+        400,
+        json={"error": {"message": f"Unknown model for key {secret}"}},
+        request=request,
+    )
+    error = httpx.HTTPStatusError("bad request", request=request, response=response)
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(client, "_anthropic", fail)
+    assert client.complete("hello") is None
+    output = capsys.readouterr().out
+    assert "HTTP 400" in output
+    assert "Unknown model" in output
+    assert secret not in output
+    assert "[redacted]" in output
