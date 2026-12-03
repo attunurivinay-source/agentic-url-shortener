@@ -114,6 +114,7 @@ async def _mcp_call(ctx: RunContext, state: RunState, tool: str,
 
 async def requirement_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("requirement")
+    print("[stage] requirement: analyzing request (LLM calls may take up to 120s)", flush=True)
     scenario = ctx.scenario_def or SCENARIOS.get(state["scenario"], {})
     raw = state["requirement_raw"]
     ambiguities = _detect_ambiguities(raw)
@@ -269,6 +270,7 @@ _DESIGN_TEMPLATES = {
 
 async def design_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("design")
+    print("[stage] design: preparing design and implementation proposal", flush=True)
     template = _DESIGN_TEMPLATES.get(state["scenario"], {
         "components": [], "apis": [], "data_model": [],
         "decisions": [], "risks": [],
@@ -299,6 +301,9 @@ async def design_stage(state: RunState, ctx: RunContext) -> dict:
 
     proposal_fields = {}
     if state["change_plan"]["kind"] in ("patch", "llm_patch"):
+        if ctx.llm.available:
+            print("[stage] design: requesting code diff from LLM (timeout up to 120s)",
+                  flush=True)
         generated = (_llm_patch(ctx, {**state, "design": design})
                      if ctx.llm.available else None)
         if state["scenario"] == "custom" and not generated:
@@ -402,6 +407,7 @@ def make_approval_node(ctx: RunContext, action: str, summary: str):
 
 async def implement_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("implement")
+    print("[stage] implement: validating and applying approved change", flush=True)
     plan = state["change_plan"]
     work_dir = Path(state["work_dir"])
     kind = plan["kind"]
@@ -683,6 +689,7 @@ async def _smoke_sequence(ctx: RunContext, state: RunState, attempt: int = 1) ->
 
 async def test_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("test")
+    print("[stage] test: starting Maven tests and live MCP checks", flush=True)
     audit = [audit_event("test", "started", "parallel: mvn test + live smoke via MCP")]
     ok, detail = await ensure_service(ctx)
     if not ok:
@@ -716,6 +723,7 @@ async def test_stage(state: RunState, ctx: RunContext) -> dict:
         smoke_ok = bool(smoke_result.get("ok"))
         last_detail = (f"attempt {attempt}: mvn test ok={suite_ok}, "
                        f"smoke ok={smoke_ok} ({smoke_result.get('detail', '')})")
+        print(f"[stage] test: {last_detail}", flush=True)
         audit.append(audit_event("test", f"attempt-{attempt}", last_detail))
         if suite_ok and smoke_ok:
             passed = True
@@ -749,6 +757,7 @@ async def test_stage(state: RunState, ctx: RunContext) -> dict:
 
 async def document_stage(state: RunState, ctx: RunContext) -> dict:
     ctx.metrics.stage_start("document")
+    print("[stage] document: writing run reports", flush=True)
     run_dir = Path(state["run_dir"])
     design = state.get("design", {})
     scenario = ctx.scenario_def or SCENARIOS.get(state["scenario"], {})
@@ -857,6 +866,7 @@ async def release_stage(state: RunState, ctx: RunContext) -> dict:
 
 async def replan_stage(state: RunState, ctx: RunContext) -> dict:
     """Rollback + re-plan. If the replan budget is exhausted, safe-stop."""
+    print("[stage] replan: restoring workspace and evaluating recovery", flush=True)
     snapshot = state.get("snapshot", {})
     if not snapshot:
         return {"status": "SAFE_STOPPED",
