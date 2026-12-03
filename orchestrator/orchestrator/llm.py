@@ -44,6 +44,7 @@ class LLMClient:
                           or HF_DEFAULT_MODEL)
         else:
             self.provider = None
+        self.last_error: str | None = None
 
     @property
     def available(self) -> bool:
@@ -55,6 +56,7 @@ class LLMClient:
         call fails (callers fall back to deterministic logic)."""
         if not self.available:
             return None
+        self.last_error = None
         try:
             if self.provider == "anthropic":
                 return self._anthropic(prompt, system, max_tokens)
@@ -79,10 +81,17 @@ class LLMClient:
                     detail = detail.replace(secret, "[redacted]")
             detail = detail[:400]
             suffix = f": {detail}" if detail else ""
+            self.last_error = f"HTTP {exc.response.status_code}{suffix}"
             print(f"[llm] {self.provider} rejected the request "
                   f"(HTTP {exc.response.status_code}){suffix}; no completion returned")
         except Exception as exc:  # network / auth / rate limit — fall back
-            print(f"[llm] {self.provider} call failed ({exc}); no completion returned")
+            detail = str(exc)
+            for secret in (self.anthropic_key, self.openai_key, self.hf_key):
+                if secret:
+                    detail = detail.replace(secret, "[redacted]")
+            detail = detail[:400]
+            self.last_error = f"{type(exc).__name__}: {detail}"
+            print(f"[llm] {self.provider} call failed ({detail}); no completion returned")
         return None
 
     def _anthropic(self, prompt: str, system: str | None, max_tokens: int) -> str:

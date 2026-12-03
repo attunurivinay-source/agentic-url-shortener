@@ -10,8 +10,9 @@ from orchestrator.state import new_run_state
 class StubLLM:
     available = True
 
-    def __init__(self, response):
+    def __init__(self, response, last_error=None):
         self.response = response
+        self.last_error = last_error
 
     def complete(self, prompt, system=None, max_tokens=2048):
         return self.response
@@ -80,6 +81,16 @@ def test_custom_requirement_without_provider_fails_closed(tmp_path):
 
     assert result["status"] == "FAILED"
     assert "need an LLM provider" in result["error"]
+
+
+def test_custom_requirement_reports_provider_failure(tmp_path):
+    llm = StubLLM(None, last_error="HTTP 400: model is unavailable")
+    result = asyncio.run(requirement_stage(
+        _state(tmp_path), _context(tmp_path, llm)))
+
+    assert result["status"] == "FAILED"
+    assert "HTTP 400: model is unavailable" in result["error"]
+    assert result["audit"][0]["detail"] == "HTTP 400: model is unavailable"
 
 
 def test_custom_requirement_rejects_malformed_acceptance_schema(tmp_path):

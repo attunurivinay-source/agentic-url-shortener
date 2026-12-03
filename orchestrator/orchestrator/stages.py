@@ -141,8 +141,15 @@ async def requirement_stage(state: RunState, ctx: RunContext) -> dict:
         )
         text = ctx.llm.complete(prompt, system="You are a cautious software delivery planner.",
                                 max_tokens=5000)
+        if not text:
+            detail = getattr(ctx.llm, "last_error", None) or "provider returned no response"
+            ctx.metrics.stage_end("requirement", False)
+            return {"status": "FAILED",
+                    "error": f"custom requirement planning failed: {detail}",
+                    "audit": [audit_event("requirement", "custom-plan-provider-failed",
+                                          detail)]}
         try:
-            parsed = _parse_json_object(text or "")
+            parsed = _parse_json_object(text)
             normalized = parsed.get("normalized")
             if not isinstance(normalized, str) or not normalized.strip():
                 raise ValueError("normalized requirement must be a non-empty string")

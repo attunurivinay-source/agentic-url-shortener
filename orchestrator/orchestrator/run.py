@@ -82,6 +82,8 @@ async def run_scenario(scenario_name: str, work_dir: Path, port: int,
                 result = await graph.ainvoke(Command(resume=answer), config)
 
     final = dict(result)
+    if final.get("error"):
+        print(f"[run] error={final['error']}")
     if final.get("status") == "COMPLETED":
         shutil.rmtree(run_dir / ".rollback-snapshot", ignore_errors=True)
     metrics_data = metrics.finish()

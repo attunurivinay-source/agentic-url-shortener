@@ -140,6 +140,8 @@ def test_http_error_logs_provider_message_without_leaking_key(monkeypatch, capsy
     assert "Unknown model" in output
     assert secret not in output
     assert "[redacted]" in output
+    assert client.last_error is not None
+    assert secret not in client.last_error
 
 
 def test_http_error_logs_sanitized_non_json_body(monkeypatch, capsys):
@@ -161,3 +163,5 @@ def test_http_error_logs_sanitized_non_json_body(monkeypatch, capsys):
     assert "proxy rejected" in output
     assert secret not in output
     assert "[redacted]" in output
+    assert client.last_error is not None
+    assert secret not in client.last_error
